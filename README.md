@@ -1,2 +1,36 @@
 # backend
-드레스코드 백엔드 레포지토리입니다
+
+드레스코드의 웨딩 투어 기록 API입니다. 초기 구성은 MySQL 마이그레이션과 서비스 상태 확인을 제공합니다.
+
+**기술 구성**
+
+| 역할 | 기술과 기준 버전 |
+| --- | --- |
+| 실행·빌드 | Java 21 LTS (Temurin 21.0.13.1+2 권장), Gradle Wrapper 9.9.3 |
+| API·인증 | Spring Boot 4.2.0, Spring Web MVC 7.1.0, Spring Security 7.2.0 |
+| 영속성 | Spring Data JPA 4.2.0, Hibernate ORM 7.4.15.Final, MySQL Connector/J 26.10.0 |
+| DB·변경 이력 | MySQL 9.7.4.1 LTS, Flyway Core / MySQL 12.11.0 |
+
+**로컬 실행**
+
+Java 21과 Docker Compose를 준비하고 저장소 루트에서 실행합니다. 아래는 PowerShell 기준입니다.
+
+```powershell
+Copy-Item .env.example .env
+docker compose up -d --wait
+$env:SPRING_PROFILES_ACTIVE = 'local'
+.\gradlew.bat build
+.\gradlew.bat bootRun
+```
+
+macOS·Linux에서는 `cp .env.example .env`, `export SPRING_PROFILES_ACTIVE=local`, `./gradlew`를 사용합니다. 로컬 DB 포트가 사용 중이면 `.env`의 `MYSQL_PORT`를 변경하세요. 실행 후 `GET http://localhost:8080/actuator/health`는 DB 연결이 정상일 때 `{"status":"UP"}`을 반환합니다. 종료는 Ctrl+C와 `docker compose stop`을 사용합니다.
+
+로컬 프로필은 `.env`를 읽습니다. 다른 환경에서는 `DB_URL`, `DB_USER`, `DB_PASSWORD`를 주입합니다. DB 변경은 `src/main/resources/db/migration/`에 새 버전 SQL로 추가합니다. 테스트가 연결한 DB에도 마이그레이션이 실행되므로 개발·CI 전용 DB를 사용하세요.
+
+**GitHub Flow**
+
+이슈에 담당자·선행 작업·완료 기준을 적고 최신 `main`에서 `유형/이슈번호-영문-요약` 브랜치를 만듭니다. 이슈·커밋·PR 제목은 `유형(영역): 한국어 요약`을 사용합니다. 유형은 `feat`, `fix`, `refactor`, `test`, `docs`, `ci`, `chore` 중에서 고르고 영역은 생략할 수 있습니다.
+
+PR 대상은 `main`입니다. 중간 PR은 `Refs #번호`, 마지막 PR은 `Closes #번호`로 이슈를 연결합니다. 리뷰 준비가 되면 변경 SHA·완료 기준·관련 문서를 기준으로 AI 검토를 요청하고, 작성자가 지적 사항을 재현해 결과를 남깁니다. 최신 커밋의 필수 CI 통과와 동료 1명 승인 후 PR 제목으로 squash merge하고 작업 브랜치를 삭제합니다.
+
+필수 검사 이름은 `backend-ci`입니다. [인프라 구성 및 배포 계획](docs/infrastructure.md)
