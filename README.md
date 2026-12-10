@@ -34,3 +34,13 @@ macOS·Linux에서는 `cp .env.example .env`, `export SPRING_PROFILES_ACTIVE=loc
 PR 대상은 `main`입니다. 중간 PR은 `Refs #번호`, 마지막 PR은 `Closes #번호`로 이슈를 연결합니다. 리뷰 준비가 되면 변경 SHA·완료 기준·관련 문서를 기준으로 AI 검토를 요청하고, 작성자가 지적 사항을 재현해 결과를 남깁니다. 최신 커밋의 필수 CI 통과와 동료 1명 승인 후 PR 제목으로 squash merge하고 작업 브랜치를 삭제합니다.
 
 필수 검사 이름은 `backend-ci`입니다. [인프라 구성 및 배포 계획](docs/infrastructure.md)
+
+## 공통 명세
+
+제품 수용 조건, 도메인 규칙과 API 목록은 [팀 명세 저장소](https://github.com/dress-code-team/context)에서 관리합니다. 팀 저장소 읽기 권한이 있는 계정으로 아래 명령을 앱 루트에서 실행하면 이 앱이 참조하는 버전의 문서를 받을 수 있습니다.
+
+```bash
+git submodule update --init --recursive
+```
+
+받은 문서는 `context/README.md`에서 확인합니다. 처음 복제할 때는 `git clone --recurse-submodules <앱-저장소-URL>`로 한 번에 받을 수 있습니다.
