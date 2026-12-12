@@ -15,6 +15,8 @@ import team.dresscode.domain.design.repository.DressDesignRepository;
 
 @Service
 public class DesignService {
+    private static final int MAX_FREE_TEXT_LENGTH = 100;
+
     private final DressDesignRepository designs;
     private final StyleTagReader styleTags;
 
@@ -27,6 +29,10 @@ public class DesignService {
     @Transactional
     public DesignResult saveBuilderInput(Long userId, DesignUsage usage, List<Long> tagIds, String freeText) {
         var text = freeText == null || freeText.isBlank() ? null : freeText.strip();
+        // 이모지처럼 두 칸을 차지하는 글자도 한 글자로 센다.
+        if (text != null && text.codePointCount(0, text.length()) > MAX_FREE_TEXT_LENGTH) {
+            throw ApiException.badRequest("기타 글은 100자 이내로 입력해야 합니다.");
+        }
         var tags = resolveTags(tagIds == null ? List.of() : tagIds);
         if (tags.isEmpty() && text == null) {
             throw ApiException.badRequest("속성을 하나 이상 고르거나 기타 글을 입력해야 합니다.");
