@@ -3,11 +3,13 @@ package team.dresscode.domain.tour.service;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import team.dresscode.common.response.ApiException;
+import team.dresscode.domain.design.service.LatestBaseDesignTags;
 import team.dresscode.domain.design.service.StyleTagReader;
 import team.dresscode.domain.tour.controller.dto.CreateFittingRequest;
 import team.dresscode.domain.tour.controller.dto.FittingCreated;
@@ -17,16 +19,20 @@ import team.dresscode.domain.tour.repository.FittingRepository;
 public class FittingService {
     private final FittingRepository fittings;
     private final StyleTagReader tagReader;
+    private final LatestBaseDesignTags baseTags;
 
-    public FittingService(FittingRepository fittings, StyleTagReader tagReader) {
+    public FittingService(FittingRepository fittings, StyleTagReader tagReader, Optional<LatestBaseDesignTags> baseTags) {
         this.fittings = fittings;
         this.tagReader = tagReader;
+        // 이미지 생성 작업(#9) 연동 전에는 비교 가능한 기본 시안이 없다.
+        this.baseTags = baseTags.orElse(userId -> Map.of());
     }
 
     @Transactional
     public FittingCreated create(long owner, CreateFittingRequest request) {
         Map<String, Long> tags = resolveTags(request.tagIds());
-        long number = fittings.nextNumber(owner);
+        long number = fittings.nextNumber(owner).orElseThrow(
+                () -> new ApiException(HttpStatus.UNAUTHORIZED, "AUTH401", "로그인이 필요합니다."));
         if (request.designId() != null && !fittings.canAttachDesign(owner, request.designId())) {
             throw new ApiException(HttpStatus.NOT_FOUND, "DESIGN404", "연결할 참고 이미지를 찾을 수 없습니다.");
         }
@@ -43,7 +49,7 @@ public class FittingService {
                 }
             }
         }
-        var match = FittingMatch.compare(fittings.latestBaseTags(owner), tags);
+        var match = FittingMatch.compare(baseTags.forUser(owner), tags);
         return new FittingCreated(id, number, number + "번 드레스", shop, rating,
                 match.percent(), match.matchedCount(), match.comparedCount());
     }

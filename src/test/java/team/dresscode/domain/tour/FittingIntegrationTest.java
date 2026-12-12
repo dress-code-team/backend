@@ -6,7 +6,6 @@ import java.util.concurrent.Callable;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.ThreadLocalRandom;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -33,21 +32,28 @@ class FittingIntegrationTest {
     @Autowired JdbcTemplate db;
     @Autowired ObjectMapper json;
     MockMvc mvc;
-    final long owner = ThreadLocalRandom.current().nextLong(1_000_000_000_000L, Long.MAX_VALUE - 1);
-    final long other = owner + 1;
+    long owner;
+    long other;
 
     @BeforeEach
     void setup() {
         mvc = MockMvcBuilders.webAppContextSetup(context).apply(springSecurity()).build();
+        owner = createUser();
+        other = createUser();
     }
 
     @AfterEach
     void cleanFixtures() {
-        db.update("DELETE FROM fitting_photos WHERE owner_user_id IN (?, ?)", owner, other);
-        db.update("DELETE FROM fitting_records WHERE owner_user_id IN (?, ?)", owner, other);
-        db.update("DELETE FROM fitting_sequences WHERE owner_user_id IN (?, ?)", owner, other);
-        db.update("DELETE FROM dress_designs WHERE owner_user_id IN (?, ?) AND kind = 'GENERATED'", owner, other);
+        db.update("DELETE FROM fitting_photos WHERE user_id IN (?, ?)", owner, other);
+        db.update("DELETE FROM fitting_records WHERE user_id IN (?, ?)", owner, other);
         db.update("DELETE FROM dress_designs WHERE owner_user_id IN (?, ?)", owner, other);
+        db.update("DELETE FROM users WHERE user_id IN (?, ?)", owner, other);
+    }
+
+    private long createUser() {
+        var subject = UUID.randomUUID().toString();
+        db.update("INSERT INTO users (auth_subject, nickname) VALUES (?, '테스트')", subject);
+        return db.queryForObject("SELECT user_id FROM users WHERE auth_subject = ?", Long.class, subject);
     }
 
     private ResultActions create(String body) throws Exception {
@@ -57,16 +63,17 @@ class FittingIntegrationTest {
 
     private long photo(long user) {
         var key = UUID.randomUUID().toString();
-        db.update("INSERT INTO fitting_photos (owner_user_id, file_key) VALUES (?, ?)", user, key);
-        return db.queryForObject("SELECT id FROM fitting_photos WHERE file_key = ?", Long.class, key);
+        db.update("INSERT INTO fitting_photos (user_id, storage_key, mime_type, byte_size) VALUES (?, ?, 'image/png', 256)",
+                user, key);
+        return db.queryForObject("SELECT media_id FROM fitting_photos WHERE storage_key = ?", Long.class, key);
     }
 
-    private long design(long user, String kind, String usage, Long parent) {
+    private long design(long user, String kind, String usage) {
         var marker = UUID.randomUUID().toString();
         db.update("""
-                INSERT INTO dress_designs (owner_user_id, kind, usage_type, parent_design_id, free_text)
-                VALUES (?, ?, ?, ?, ?)
-                """, user, kind, usage, parent, marker);
+                INSERT INTO dress_designs (owner_user_id, kind, usage_type, free_text)
+                VALUES (?, ?, ?, ?)
+                """, user, kind, usage, marker);
         return db.queryForObject("SELECT id FROM dress_designs WHERE owner_user_id = ? AND free_text = ?",
                 Long.class, user, marker);
     }
@@ -114,32 +121,28 @@ class FittingIntegrationTest {
     }
 
     @Test
-    void latestGeneratedBaseUsesInputTagsAndCountsOnlySharedCategories() throws Exception {
-        long base = design(owner, "BUILDER_INPUT", "BASE", null);
-        String[] categories = {"SILHOUETTE", "MATERIAL", "NECKLINE", "SHOULDER", "WAIST", "EMBELLISHMENT"};
-        for (int i = 0; i < categories.length; i++) {
-            db.update("INSERT INTO design_tags (design_id, category_code, tag_id) VALUES (?, ?, ?)",
-                    base, categories[i], (i + 1) * 10 + 1);
-        }
-        design(owner, "GENERATED", "BASE", base);
-        design(owner, "BUILDER_INPUT", "BASE", null);
-        long reference = design(owner, "GENERATED", "FITTING", null);
+    void savesTagsAndAttachmentsWithoutAssumingABuilderInputIsTheLatestSuccessfulBase() throws Exception {
+        long input = design(owner, "BUILDER_INPUT", "BASE");
+        db.update("INSERT INTO design_tags (design_id, category_code, tag_id) VALUES (?, 'SILHOUETTE', 11)", input);
+        long reference = design(owner, "GENERATED", "FITTING");
         long photo = photo(owner);
         create("""
                 {"shopName":"샵","rating":5,"tagIds":[11,21,31,41,51,62],"freeText":"진주",
                  "likedText":"밝은 느낌","dislikedText":"무게","designId":%d,"photoMediaIds":[%d]}
                 """.formatted(reference, photo))
-            .andExpect(status().isCreated()).andExpect(jsonPath("$.data.matchPercent").value(83))
-            .andExpect(jsonPath("$.data.comparedCount").value(6)).andExpect(jsonPath("$.data.matchedCount").value(5));
+            .andExpect(status().isCreated()).andExpect(jsonPath("$.data.matchPercent").value(org.hamcrest.Matchers.nullValue()))
+            .andExpect(jsonPath("$.data.comparedCount").value(0)).andExpect(jsonPath("$.data.matchedCount").value(0));
         var saved = db.queryForMap("""
-                SELECT r.id, r.design_id, r.liked_text, r.disliked_text, r.free_text FROM fitting_records r
-                JOIN fitting_photos p ON p.fitting_id = r.id WHERE p.id = ?
+                SELECT r.fitting_id, r.dress_no, r.reference_design_id, r.liked_text, r.disliked_text, r.free_text,
+                       p.mime_type, p.byte_size FROM fitting_records r
+                JOIN fitting_photos p ON p.fitting_id = r.fitting_id WHERE p.media_id = ?
                 """, photo);
-        assertThat(saved).containsEntry("design_id", reference).containsEntry("free_text", "진주")
+        assertThat(saved).containsEntry("reference_design_id", reference).containsEntry("free_text", "진주")
+                .containsEntry("dress_no", 1L).containsEntry("mime_type", "image/png")
                 .containsEntry("liked_text", "밝은 느낌").containsEntry("disliked_text", "무게");
-        create("{\"shopName\":\"샵\",\"rating\":2,\"tagIds\":[12]}")
-            .andExpect(status().isCreated()).andExpect(jsonPath("$.data.matchPercent").value(0))
-            .andExpect(jsonPath("$.data.comparedCount").value(1));
+        assertThat(((Number) saved.get("byte_size")).longValue()).isEqualTo(256L);
+        assertThat(db.queryForList("SELECT tag_id FROM fitting_tags WHERE fitting_id = ?", Long.class, saved.get("fitting_id")))
+                .containsExactlyInAnyOrder(11L, 21L, 31L, 41L, 51L, 62L);
         create("{\"shopName\":\"샵\",\"rating\":4,\"designId\":" + reference + "}")
             .andExpect(status().isNotFound()).andExpect(jsonPath("$.code").value("DESIGN404"));
     }
@@ -151,16 +154,23 @@ class FittingIntegrationTest {
         create("""
                 {"shopName":"샵","rating":4,"tagIds":[11],"photoMediaIds":[%d,%d]}
                 """.formatted(own, foreign)).andExpect(status().isBadRequest());
-        assertThat(db.queryForObject("SELECT fitting_id FROM fitting_photos WHERE id = ?", Long.class, own)).isNull();
-        assertThat(db.queryForObject("SELECT COUNT(*) FROM fitting_records WHERE owner_user_id = ?", Long.class, owner))
+        assertThat(db.queryForObject("SELECT fitting_id FROM fitting_photos WHERE media_id = ?", Long.class, own)).isNull();
+        assertThat(db.queryForObject("SELECT COUNT(*) FROM fitting_records WHERE user_id = ?", Long.class, owner))
                 .isZero();
-        for (long invalid : List.of(design(other, "GENERATED", "FITTING", null),
-                design(owner, "GENERATED", "BASE", null), design(owner, "BUILDER_INPUT", "FITTING", null))) {
+        for (long invalid : List.of(design(other, "GENERATED", "FITTING"),
+                design(owner, "GENERATED", "BASE"), design(owner, "BUILDER_INPUT", "FITTING"))) {
             create("{\"shopName\":\"샵\",\"rating\":4,\"designId\":" + invalid + "}")
                 .andExpect(status().isNotFound()).andExpect(jsonPath("$.code").value("DESIGN404"));
         }
         create("{\"shopName\":\"샵\",\"rating\":4,\"photoMediaIds\":[" + own + "]}")
             .andExpect(status().isCreated()).andExpect(jsonPath("$.data.sequenceNo").value(1));
+    }
+
+    @Test
+    void deletedUserCannotAcquireANumber() throws Exception {
+        db.update("DELETE FROM users WHERE user_id = ?", owner);
+        create("{\"shopName\":\"샵\",\"rating\":4}").andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.code").value("AUTH401"));
     }
 
     @Test

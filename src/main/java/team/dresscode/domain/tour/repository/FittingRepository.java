@@ -1,8 +1,7 @@
 package team.dresscode.domain.tour.repository;
 
 import java.sql.Statement;
-import java.util.HashMap;
-import java.util.Map;
+import java.util.OptionalLong;
 
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.support.GeneratedKeyHolder;
@@ -16,13 +15,14 @@ public class FittingRepository {
         this.db = db;
     }
 
-    public long nextNumber(long owner) {
-        // This update holds the user's counter lock until the whole fitting commits.
-        db.update("""
-                INSERT INTO fitting_sequences (owner_user_id, last_no) VALUES (?, 1)
-                ON DUPLICATE KEY UPDATE last_no = last_no + 1
-                """, owner);
-        return db.queryForObject("SELECT last_no FROM fitting_sequences WHERE owner_user_id = ?", Long.class, owner);
+    public OptionalLong nextNumber(long owner) {
+        int updated = db.update("UPDATE users SET next_fitting_no = next_fitting_no + 1 WHERE user_id = ?", owner);
+        if (updated == 0) {
+            return OptionalLong.empty();
+        }
+        // UPDATE가 획득한 회원 행 잠금은 피팅 생성 트랜잭션이 종료될 때 풀린다.
+        return OptionalLong.of(db.queryForObject(
+                "SELECT next_fitting_no - 1 FROM users WHERE user_id = ?", Long.class, owner));
     }
 
     public boolean canAttachDesign(long owner, long designId) {
@@ -32,7 +32,7 @@ public class FittingRepository {
                 FOR UPDATE
                 """, Long.class, designId, owner);
         return !owned.isEmpty() && !db.queryForObject(
-                "SELECT EXISTS (SELECT 1 FROM fitting_records WHERE design_id = ?)", Boolean.class, designId);
+                "SELECT EXISTS (SELECT 1 FROM fitting_records WHERE reference_design_id = ?)", Boolean.class, designId);
     }
 
     public long insert(long owner, long number, String shop, int rating, String freeText,
@@ -41,7 +41,7 @@ public class FittingRepository {
         db.update(connection -> {
             var statement = connection.prepareStatement("""
                     INSERT INTO fitting_records
-                        (owner_user_id, sequence_no, shop_name, rating, free_text, liked_text, disliked_text, design_id)
+                        (user_id, dress_no, shop_name, rating, free_text, liked_text, disliked_text, reference_design_id)
                     VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                     """, Statement.RETURN_GENERATED_KEYS);
             statement.setLong(1, owner);
@@ -65,22 +65,8 @@ public class FittingRepository {
     public boolean claimPhoto(long owner, long fittingId, long photoId) {
         return db.update("""
                 UPDATE fitting_photos SET fitting_id = ?
-                WHERE id = ? AND owner_user_id = ? AND fitting_id IS NULL
+                WHERE media_id = ? AND user_id = ? AND fitting_id IS NULL
                 """, fittingId, photoId, owner) == 1;
     }
 
-    public Map<String, Long> latestBaseTags(long owner) {
-        var tags = new HashMap<String, Long>();
-        db.query("""
-                SELECT t.category_code, t.tag_id
-                FROM design_tags t JOIN dress_designs input ON input.id = t.design_id
-                WHERE input.owner_user_id = ? AND input.kind = 'BUILDER_INPUT' AND input.usage_type = 'BASE'
-                  AND input.id = (
-                    SELECT parent_design_id FROM dress_designs
-                    WHERE owner_user_id = ? AND kind = 'GENERATED' AND usage_type = 'BASE'
-                    ORDER BY created_at DESC, id DESC LIMIT 1
-                  )
-                """, rs -> { tags.put(rs.getString(1), rs.getLong(2)); }, owner, owner);
-        return tags;
-    }
 }
