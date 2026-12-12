@@ -1,0 +1,248 @@
+package team.dresscode.domain.tour;
+
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.Callable;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.ResultActions;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import org.springframework.web.context.WebApplicationContext;
+import tools.jackson.databind.ObjectMapper;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.*;
+import static org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
+
+@SpringBootTest(properties = "springdoc.api-docs.enabled=true")
+class FittingIntegrationTest {
+    @Autowired WebApplicationContext context;
+    @Autowired JdbcTemplate db;
+    @Autowired ObjectMapper json;
+    MockMvc mvc;
+    long owner;
+    long other;
+
+    @BeforeEach
+    void setup() {
+        mvc = MockMvcBuilders.webAppContextSetup(context).apply(springSecurity()).build();
+        owner = createUser();
+        other = createUser();
+    }
+
+    @AfterEach
+    void cleanFixtures() {
+        db.update("DELETE FROM fitting_photos WHERE user_id IN (?, ?)", owner, other);
+        db.update("DELETE FROM fitting_records WHERE user_id IN (?, ?)", owner, other);
+        db.update("DELETE FROM dress_designs WHERE user_id IN (?, ?)", owner, other);
+        db.update("DELETE FROM users WHERE user_id IN (?, ?)", owner, other);
+    }
+
+    private long createUser() {
+        var subject = UUID.randomUUID().toString();
+        db.update("INSERT INTO users (auth_subject, nickname) VALUES (?, '테스트')", subject);
+        return db.queryForObject("SELECT user_id FROM users WHERE auth_subject = ?", Long.class, subject);
+    }
+
+    private ResultActions create(String body) throws Exception {
+        return mvc.perform(post("/me/fittings").with(user(Long.toString(owner))).with(csrf())
+                .contentType(MediaType.APPLICATION_JSON).content(body));
+    }
+
+    private long photo(long user) {
+        var key = UUID.randomUUID().toString();
+        db.update("INSERT INTO fitting_photos (user_id, storage_key, mime_type, byte_size) VALUES (?, ?, 'image/png', 256)",
+                user, key);
+        return db.queryForObject("SELECT media_id FROM fitting_photos WHERE storage_key = ?", Long.class, key);
+    }
+
+    private long design(long user, String kind, String usage) {
+        var marker = UUID.randomUUID().toString();
+        db.update("""
+                INSERT INTO dress_designs (user_id, kind, usage_type, free_text)
+                VALUES (?, ?, ?, ?)
+                """, user, kind, usage, marker);
+        return db.queryForObject("SELECT design_id FROM dress_designs WHERE user_id = ? AND free_text = ?",
+                Long.class, user, marker);
+    }
+
+    @Test
+    void authenticatedPostAndOpenApiAgree() throws Exception {
+        create("""
+                {"shopName":" 메종 아린 ","rating":4}
+                """).andExpect(status().isCreated())
+            .andExpect(jsonPath("$.code").value("COMMON201"))
+            .andExpect(jsonPath("$.data.fittingId").isNumber())
+            .andExpect(jsonPath("$.data.sequenceNo").value(1))
+            .andExpect(jsonPath("$.data.name").value("1번 드레스"))
+            .andExpect(jsonPath("$.data.shopName").value("메종 아린"))
+            .andExpect(jsonPath("$.data.rating").value(4))
+            .andExpect(jsonPath("$.data.matchPercent").value(org.hamcrest.Matchers.nullValue()))
+            .andExpect(jsonPath("$.data.comparedCount").value(0));
+        // Docs are public only in the local profile; exercise MVC generation in CI as well.
+        MockMvcBuilders.webAppContextSetup(context).build().perform(get("/v3/api-docs"))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.paths['/me/fittings'].post.requestBody.required").value(true))
+            .andExpect(jsonPath("$.paths['/me/fittings'].post.responses['201'].content").exists())
+            .andExpect(jsonPath("$.paths['/me/fittings'].post.responses['400']").exists())
+            .andExpect(jsonPath("$.paths['/me/fittings'].post.responses['401']").exists())
+            .andExpect(jsonPath("$.paths['/me/fittings'].post.responses['404']").exists())
+            .andExpect(jsonPath("$.components.schemas.CreateFittingRequest.properties.shopName.maxLength").value(100))
+            .andExpect(jsonPath("$.components.schemas.CreateFittingRequest.properties.freeText.maxLength").value(100))
+            .andExpect(jsonPath("$.components.schemas.CreateFittingRequest.properties.likedText.maxLength").value(2000))
+            .andExpect(jsonPath("$.components.schemas.CreateFittingRequest.properties.dislikedText.maxLength").value(2000));
+    }
+
+    @Test
+    void rejectsLongTextWithKoreanErrorsBeforeAllocatingANumber() throws Exception {
+        var fields = Map.of("shopName", "샵 이름은 100자 이내로 입력해 주세요.",
+                "likedText", "좋았던 점은 2000자 이내로 입력해 주세요.",
+                "dislikedText", "싫었던 점은 2000자 이내로 입력해 주세요.");
+        for (var field : fields.entrySet()) {
+            var body = json.createObjectNode().put("shopName", "샵").put("rating", 4);
+            body.put(field.getKey(), "가".repeat(30_000));
+            create(body.toString()).andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.code").value("COMMON400"))
+                    .andExpect(jsonPath("$.message").value(field.getValue()));
+        }
+        assertThat(db.queryForObject("SELECT next_fitting_no FROM users WHERE user_id = ?", Long.class, owner))
+                .isEqualTo(1L);
+    }
+
+    @Test
+    void normalizesFreeTextAndCountsUnicodeCodePoints() throws Exception {
+        var emoji = "😀".repeat(100);
+        var body = json.createObjectNode().put("shopName", emoji).put("rating", 4)
+                .put("likedText", "😀".repeat(2000)).put("dislikedText", "가".repeat(2000));
+        create(body.put("freeText", " " + emoji + " ").toString()).andExpect(status().isCreated());
+        create(body.put("freeText", emoji + "😀").toString()).andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("COMMON400"))
+                .andExpect(jsonPath("$.message").value("기타 글은 100자 이내로 입력해 주세요."));
+        create(body.put("freeText", "   ").toString()).andExpect(status().isCreated());
+        assertThat(db.queryForList("SELECT free_text FROM fitting_records WHERE user_id = ? ORDER BY dress_no",
+                String.class, owner)).containsExactly(emoji, null);
+    }
+
+    @Test
+    void givesKoreanMessagesForRequiredFieldsRatingAndPhotoIds() throws Exception {
+        var invalid = Map.of(
+                "{\"shopName\":\" \",\"rating\":4}", "샵 이름을 입력해 주세요.",
+                "{\"shopName\":\"샵\"}", "별점을 입력해 주세요.",
+                "{\"shopName\":\"샵\",\"rating\":6}", "별점은 1부터 5까지의 정수로 입력해 주세요.",
+                "{\"shopName\":\"샵\",\"rating\":4,\"photoMediaIds\":[null]}", "사진 ID를 입력해 주세요.",
+                "{\"shopName\":\"샵\",\"rating\":4,\"photoMediaIds\":[0]}", "사진 ID는 양수여야 합니다.");
+        for (var entry : invalid.entrySet()) {
+            create(entry.getKey()).andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.code").value("COMMON400"))
+                    .andExpect(jsonPath("$.message").value(entry.getValue()));
+        }
+    }
+
+    @Test
+    void rejectsAnonymousAndInvalidInput() throws Exception {
+        mvc.perform(post("/me/fittings").contentType(MediaType.APPLICATION_JSON)
+                .content("{\"shopName\":\"샵\",\"rating\":4}"))
+            .andExpect(status().isUnauthorized()).andExpect(jsonPath("$.code").value("AUTH401"));
+        mvc.perform(post("/me/fittings").with(user(Long.toString(owner)))
+                .contentType(MediaType.APPLICATION_JSON).content("{\"shopName\":\"샵\",\"rating\":4}"))
+            .andExpect(status().isForbidden());
+        for (var body : List.of("{\"shopName\":\" \",\"rating\":4}", "{\"shopName\":\"샵\",\"rating\":6}",
+                "{\"shopName\":\"샵\",\"rating\":3.5}",
+                "{\"shopName\":\"샵\",\"rating\":4,\"freeText\":\"" + "가".repeat(101) + "\"}")) {
+            create(body).andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("COMMON400"));
+        }
+        for (var tags : List.of("[11,12]", "[123456]", "[null]")) {
+            create("{\"shopName\":\"샵\",\"rating\":4,\"tagIds\":" + tags + "}")
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("TOUR4001"));
+        }
+    }
+
+    @Test
+    void savesTagsAndAttachmentsWithoutAssumingABuilderInputIsTheLatestSuccessfulBase() throws Exception {
+        long input = design(owner, "BUILDER_INPUT", "BASE");
+        db.update("INSERT INTO design_tags (design_id, category_code, tag_id) VALUES (?, 'SILHOUETTE', 11)", input);
+        long reference = design(owner, "GENERATED", "FITTING");
+        long photo = photo(owner);
+        create("""
+                {"shopName":"샵","rating":5,"tagIds":[11,21,31,41,51,62],"freeText":"진주",
+                 "likedText":"밝은 느낌","dislikedText":"무게","designId":%d,"photoMediaIds":[%d]}
+                """.formatted(reference, photo))
+            .andExpect(status().isCreated()).andExpect(jsonPath("$.data.matchPercent").value(org.hamcrest.Matchers.nullValue()))
+            .andExpect(jsonPath("$.data.comparedCount").value(0)).andExpect(jsonPath("$.data.matchedCount").value(0));
+        var saved = db.queryForMap("""
+                SELECT r.fitting_id, r.dress_no, r.reference_design_id, r.liked_text, r.disliked_text, r.free_text,
+                       p.mime_type, p.byte_size FROM fitting_records r
+                JOIN fitting_photos p ON p.fitting_id = r.fitting_id WHERE p.media_id = ?
+                """, photo);
+        assertThat(saved).containsEntry("reference_design_id", reference).containsEntry("free_text", "진주")
+                .containsEntry("dress_no", 1L).containsEntry("mime_type", "image/png")
+                .containsEntry("liked_text", "밝은 느낌").containsEntry("disliked_text", "무게");
+        assertThat(((Number) saved.get("byte_size")).longValue()).isEqualTo(256L);
+        assertThat(db.queryForList("SELECT tag_id FROM fitting_tags WHERE fitting_id = ?", Long.class, saved.get("fitting_id")))
+                .containsExactlyInAnyOrder(11L, 21L, 31L, 41L, 51L, 62L);
+        create("{\"shopName\":\"샵\",\"rating\":4,\"designId\":" + reference + "}")
+            .andExpect(status().isNotFound()).andExpect(jsonPath("$.code").value("DESIGN404"));
+    }
+
+    @Test
+    void invalidAttachmentsRollBackNumberTagsAndEarlierPhotoClaims() throws Exception {
+        long own = photo(owner);
+        long foreign = photo(other);
+        create("""
+                {"shopName":"샵","rating":4,"tagIds":[11],"photoMediaIds":[%d,%d]}
+                """.formatted(own, foreign)).andExpect(status().isBadRequest());
+        assertThat(db.queryForObject("SELECT fitting_id FROM fitting_photos WHERE media_id = ?", Long.class, own)).isNull();
+        assertThat(db.queryForObject("SELECT COUNT(*) FROM fitting_records WHERE user_id = ?", Long.class, owner))
+                .isZero();
+        for (long invalid : List.of(design(other, "GENERATED", "FITTING"),
+                design(owner, "GENERATED", "BASE"), design(owner, "BUILDER_INPUT", "FITTING"))) {
+            create("{\"shopName\":\"샵\",\"rating\":4,\"designId\":" + invalid + "}")
+                .andExpect(status().isNotFound()).andExpect(jsonPath("$.code").value("DESIGN404"));
+        }
+        create("{\"shopName\":\"샵\",\"rating\":4,\"photoMediaIds\":[" + own + "]}")
+            .andExpect(status().isCreated()).andExpect(jsonPath("$.data.sequenceNo").value(1));
+    }
+
+    @Test
+    void deletedUserCannotAcquireANumber() throws Exception {
+        db.update("DELETE FROM users WHERE user_id = ?", owner);
+        create("{\"shopName\":\"샵\",\"rating\":4}").andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.code").value("AUTH401"));
+    }
+
+    @Test
+    void concurrentFirstWritesReceiveDistinctNumbers() throws Exception {
+        var ready = new CountDownLatch(2);
+        var start = new CountDownLatch(1);
+        Callable<Long> save = () -> {
+            ready.countDown();
+            if (!start.await(10, TimeUnit.SECONDS)) {
+                throw new IllegalStateException("Timed out waiting for concurrent requests");
+            }
+            var response = create("{\"shopName\":\"샵\",\"rating\":4}").andExpect(status().isCreated())
+                    .andReturn().getResponse().getContentAsByteArray();
+            return json.readTree(response).get("data").get("sequenceNo").asLong();
+        };
+        try (var workers = Executors.newFixedThreadPool(2)) {
+            var first = workers.submit(save);
+            var second = workers.submit(save);
+            assertThat(ready.await(10, TimeUnit.SECONDS)).isTrue();
+            start.countDown();
+            assertThat(List.of(first.get(15, TimeUnit.SECONDS), second.get(15, TimeUnit.SECONDS)))
+                    .containsExactlyInAnyOrder(1L, 2L);
+        }
+    }
+}
