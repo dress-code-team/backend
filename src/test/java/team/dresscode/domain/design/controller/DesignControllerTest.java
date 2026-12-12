@@ -60,13 +60,13 @@ class DesignControllerTest {
         // 테스트 트랜잭션은 커밋되지 않으므로 SQL로 확인하기 전에 변경 내용을 DB로 보낸다.
         entityManager.flush();
         var saved = db.queryForMap(
-                "SELECT owner_user_id, kind, usage_type, free_text FROM dress_designs ORDER BY id DESC LIMIT 1");
-        assertThat(saved.get("owner_user_id")).isEqualTo(1L);
+                "SELECT user_id, kind, usage_type, free_text FROM dress_designs ORDER BY design_id DESC LIMIT 1");
+        assertThat(saved.get("user_id")).isEqualTo(1L);
         assertThat(saved.get("kind")).isEqualTo("BUILDER_INPUT");
         assertThat(saved.get("usage_type")).isEqualTo("BASE");
         assertThat(db.queryForList("""
                 SELECT CONCAT(category_code, ':', tag_id) FROM design_tags
-                WHERE design_id = (SELECT MAX(id) FROM dress_designs) ORDER BY tag_id
+                WHERE design_id = (SELECT MAX(design_id) FROM dress_designs) ORDER BY tag_id
                 """, String.class)).containsExactly("SILHOUETTE:11", "MATERIAL:23");
     }
 
