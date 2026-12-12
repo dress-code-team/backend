@@ -122,6 +122,19 @@ class DesignControllerTest {
     }
 
     @Test
+    void countsEmojiAsOneCharacter() throws Exception {
+        create("""
+                {"usage": "BASE", "freeText": "%s"}
+                """.formatted("😀".repeat(100)))
+            .andExpect(status().isCreated());
+        create("""
+                {"usage": "BASE", "freeText": "%s"}
+                """.formatted("😀".repeat(101)))
+            .andExpect(status().isBadRequest())
+            .andExpect(jsonPath("$.code").value("COMMON400"));
+    }
+
+    @Test
     void rejectsMissingOrInvalidUsage() throws Exception {
         create("""
                 {"tagIds": [11]}
