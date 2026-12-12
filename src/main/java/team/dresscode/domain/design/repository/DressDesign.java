@@ -43,6 +43,10 @@ public class DressDesign {
     @Column(name = "free_text", length = 100)
     private String freeText;
 
+    /** 이미지 파일의 저장 위치. 빌더 입력에는 없다. */
+    @Column(name = "image_key", length = 512)
+    private String imageKey;
+
     @Column(name = "created_at", nullable = false)
     private Instant createdAt;
 
@@ -71,6 +75,13 @@ public class DressDesign {
         return new DressDesign(ownerUserId, DesignKind.BUILDER_INPUT, usage, tagIdsByCategory, freeText);
     }
 
+    /** 생성된 이미지. 태그는 갖지 않고 작업의 입력 디자인에서 읽는다. */
+    public static DressDesign generated(Long ownerUserId, DesignUsage usage, String imageKey) {
+        var design = new DressDesign(ownerUserId, DesignKind.GENERATED, usage, Map.of(), null);
+        design.imageKey = imageKey;
+        return design;
+    }
+
     public Long getId() {
         return id;
     }
@@ -97,5 +108,9 @@ public class DressDesign {
 
     public Map<String, Long> getTagIdsByCategory() {
         return Map.copyOf(tagIdsByCategory);
+    }
+
+    public String getImageKey() {
+        return imageKey;
     }
 }
