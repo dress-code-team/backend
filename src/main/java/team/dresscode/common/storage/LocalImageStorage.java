@@ -1,0 +1,57 @@
+package team.dresscode.common.storage;
+
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Duration;
+import java.util.UUID;
+
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.http.CacheControl;
+import org.springframework.web.servlet.config.annotation.ResourceHandlerRegistry;
+import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
+
+/** 서버 로컬 폴더에 저장하고 /files/** 주소로 내준다. 파일 이름은 추측할 수 없는 값으로 만든다. */
+@Configuration
+class LocalImageStorage implements ImageStorage, WebMvcConfigurer {
+    static final String URL_PREFIX = "/files/";
+
+    private final Path root;
+    private final String publicBaseUrl;
+
+    LocalImageStorage(@Value("${storage.local.dir}") String dir,
+            @Value("${storage.public-base-url}") String publicBaseUrl) {
+        this.root = Path.of(dir).toAbsolutePath().normalize();
+        this.publicBaseUrl = publicBaseUrl.replaceAll("/+$", "");
+    }
+
+    @Override
+    public String save(String folder, String extension, byte[] content) {
+        var key = folder + "/" + UUID.randomUUID() + "." + extension;
+        var file = root.resolve(key).normalize();
+        if (!file.startsWith(root)) {
+            throw new IllegalArgumentException("invalid storage folder");
+        }
+        try {
+            Files.createDirectories(file.getParent());
+            Files.write(file, content);
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+        return key;
+    }
+
+    @Override
+    public String urlOf(String key) {
+        return key == null ? null : publicBaseUrl + URL_PREFIX + key;
+    }
+
+    @Override
+    public void addResourceHandlers(ResourceHandlerRegistry registry) {
+        // 파일 이름이 매번 새로 만들어져 내용이 바뀌지 않으므로 브라우저가 오래 보관해도 된다.
+        registry.addResourceHandler(URL_PREFIX + "**").addResourceLocations(root.toUri().toString())
+                .setCacheControl(CacheControl.maxAge(Duration.ofDays(365)).cachePublic().immutable());
+    }
+}
