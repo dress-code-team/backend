@@ -27,6 +27,12 @@ macOS·Linux에서는 `cp .env.example .env`, `export SPRING_PROFILES_ACTIVE=loc
 
 로컬 프로필은 `.env`를 읽습니다. 다른 환경에서는 `DB_URL`, `DB_USER`, `DB_PASSWORD`를 주입합니다. DB 변경은 `src/main/resources/db/migration/`에 새 버전 SQL로 추가합니다. 테스트가 연결한 DB에도 마이그레이션이 실행되므로 개발·CI 전용 DB를 사용하세요.
 
+**로컬 API 명세**
+
+위 절차로 `local` 프로필을 실행한 뒤 [Swagger UI](http://localhost:8080/swagger-ui.html)에서 구현된 API를 확인합니다. 같은 서버의 [OpenAPI JSON](http://localhost:8080/v3/api-docs)은 컨트롤러와 DTO에서 자동 생성됩니다. 업무 API를 추가하기 전에는 작업 목록이 비어 있습니다.
+
+기획된 API 목록은 [공유 OpenAPI](context/api/openapi.yaml)에서 확인합니다. 첫 연동 시 프론트와 백엔드는 요청·성공 응답·대표 오류 예시를 합의하고, 해당 백엔드 브랜치에서 생성된 JSON과 대조합니다.
+
 **GitHub Flow**
 
 이슈에 담당자·선행 작업·완료 기준을 적고 최신 `main`에서 `유형/이슈번호-영문-요약` 브랜치를 만듭니다. 이슈·커밋·PR 제목은 `유형(영역): 한국어 요약`을 사용합니다. 유형은 `feat`, `fix`, `refactor`, `test`, `docs`, `ci`, `chore` 중에서 고르고 영역은 생략할 수 있습니다.
