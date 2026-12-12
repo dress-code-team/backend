@@ -39,9 +39,6 @@ public class DressDesign {
     @Column(name = "usage_type", length = 20)
     private DesignUsage usage;
 
-    @Column(name = "parent_design_id")
-    private Long parentDesignId;
-
     @Column(name = "free_text", length = 100)
     private String freeText;
 
@@ -87,10 +84,6 @@ public class DressDesign {
 
     public DesignUsage getUsage() {
         return usage;
-    }
-
-    public Long getParentDesignId() {
-        return parentDesignId;
     }
 
     public String getFreeText() {
