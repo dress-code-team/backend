@@ -14,11 +14,15 @@ public interface ImageGenerationJobRepository extends JpaRepository<ImageGenerat
 
     List<ImageGenerationJob> findByStatusIn(List<JobStatus> statuses);
 
+    Optional<ImageGenerationJob> findFirstByUserIdAndInputDesignIdAndStatusInOrderByIdDesc(
+            Long userId, Long inputDesignId, List<JobStatus> statuses);
+
     /** 가장 최근에 성공한 작업부터. 완료 시각이 같으면 나중에 만든 작업이 앞에 온다. */
     @Query("""
             SELECT job FROM ImageGenerationJob job, DressDesign input
             WHERE input.id = job.inputDesignId
-              AND job.userId = :userId AND job.status = 'SUCCEEDED' AND input.usage = :usage
+              AND job.userId = :userId AND input.usage = :usage
+              AND job.status = team.dresscode.domain.design.repository.JobStatus.SUCCEEDED
             ORDER BY job.finishedAt DESC, job.id DESC
             """)
     List<ImageGenerationJob> findLatestSucceeded(Long userId, DesignUsage usage, Limit limit);
