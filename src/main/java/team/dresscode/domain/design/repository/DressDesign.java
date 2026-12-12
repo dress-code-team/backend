@@ -24,9 +24,10 @@ import org.hibernate.type.SqlTypes;
 public class DressDesign {
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
+    @Column(name = "design_id")
     private Long id;
 
-    @Column(name = "owner_user_id")
+    @Column(name = "user_id")
     private Long ownerUserId;
 
     @Enumerated(EnumType.STRING)
