@@ -20,6 +20,7 @@ Copy-Item .env.example .env
 docker compose up -d --wait
 $env:SPRING_PROFILES_ACTIVE = 'local'
 .\gradlew.bat build
+$env:API_DOCS_REVISION = git describe --always --abbrev=12 --dirty
 .\gradlew.bat bootRun
 ```
 
@@ -32,6 +33,8 @@ macOS·Linux에서는 `cp .env.example .env`, `export SPRING_PROFILES_ACTIVE=loc
 위 절차로 `local` 프로필을 실행한 뒤 [Swagger UI](http://localhost:8080/swagger-ui.html)에서 구현된 API를 확인합니다. 같은 서버의 [OpenAPI JSON](http://localhost:8080/v3/api-docs)은 컨트롤러와 DTO에서 자동 생성됩니다. 업무 API를 추가하기 전에는 작업 목록이 비어 있습니다.
 
 기획된 API 목록은 [공유 OpenAPI](context/api/openapi.yaml)에서 확인합니다. 첫 연동 시 프론트와 백엔드는 요청·성공 응답·대표 오류 예시를 합의하고, 해당 백엔드 브랜치에서 생성된 JSON과 대조합니다.
+
+`info.version`에는 서버를 시작할 때 지정한 `API_DOCS_REVISION`이 표시됩니다. macOS·Linux에서는 `export API_DOCS_REVISION="$(git describe --always --abbrev=12 --dirty)"`를 실행한 뒤 서버를 시작합니다. 미설정 시 표시는 `working-tree`입니다. 코드를 바꾸면 버전 값을 다시 구해 서버를 재시작합니다. [프론트 연동과 AI 리뷰 절차](context/api/first-integration.md)
 
 **GitHub Flow**
 
