@@ -1,4 +1,4 @@
-package team.dresscode.api;
+package team.dresscode;
 
 import java.net.URI;
 import java.net.http.HttpClient;

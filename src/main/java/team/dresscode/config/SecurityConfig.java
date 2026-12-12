@@ -1,4 +1,4 @@
-package team.dresscode.api;
+package team.dresscode.config;
 
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
