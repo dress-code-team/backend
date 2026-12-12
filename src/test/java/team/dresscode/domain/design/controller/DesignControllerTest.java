@@ -147,4 +147,22 @@ class DesignControllerTest {
             .andExpect(status().isBadRequest())
             .andExpect(jsonPath("$.code").value("COMMON400"));
     }
+
+    @Test
+    void rejectsValuesOfWrongJsonType() throws Exception {
+        var bodies = new String[] {
+            "{\"usage\": 0, \"tagIds\": [11]}",
+            "{\"usage\": \"BASE\", \"tagIds\": [11.9]}",
+            "{\"usage\": \"BASE\", \"tagIds\": [\"11\"]}",
+            "{\"usage\": \"BASE\", \"freeText\": 123}",
+            "{\"usage\": \"BASE\", \"freeText\": true}"
+        };
+        long before = designCount();
+        for (var body : bodies) {
+            create(body)
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("COMMON400"));
+        }
+        assertThat(designCount()).isEqualTo(before);
+    }
 }
