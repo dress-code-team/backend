@@ -37,7 +37,7 @@ public class FittingService {
             throw new ApiException(HttpStatus.NOT_FOUND, "DESIGN404", "연결할 참고 이미지를 찾을 수 없습니다.");
         }
 
-        String shop = request.shopName().strip();
+        String shop = request.shopName();
         int rating = request.rating().intValueExact();
         long id = fittings.insert(owner, number, shop, rating, request.freeText(),
                 request.likedText(), request.dislikedText(), request.designId());

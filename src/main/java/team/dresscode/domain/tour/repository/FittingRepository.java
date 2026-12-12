@@ -27,8 +27,8 @@ public class FittingRepository {
 
     public boolean canAttachDesign(long owner, long designId) {
         var owned = db.queryForList("""
-                SELECT id FROM dress_designs
-                WHERE id = ? AND owner_user_id = ? AND kind = 'GENERATED' AND usage_type = 'FITTING'
+                SELECT design_id FROM dress_designs
+                WHERE design_id = ? AND user_id = ? AND kind = 'GENERATED' AND usage_type = 'FITTING'
                 FOR UPDATE
                 """, Long.class, designId, owner);
         return !owned.isEmpty() && !db.queryForObject(

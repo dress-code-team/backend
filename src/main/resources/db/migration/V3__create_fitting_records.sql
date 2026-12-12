@@ -17,7 +17,7 @@ CREATE TABLE fitting_records (
     created_at TIMESTAMP(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
     UNIQUE (owner_user_id, sequence_no),
     UNIQUE (owner_user_id, id),
-    FOREIGN KEY (design_id) REFERENCES dress_designs(id)
+    FOREIGN KEY (design_id) REFERENCES dress_designs(design_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 CREATE TABLE fitting_tags (

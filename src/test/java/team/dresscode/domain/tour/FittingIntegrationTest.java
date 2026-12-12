@@ -1,6 +1,7 @@
 package team.dresscode.domain.tour;
 
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CountDownLatch;
@@ -46,7 +47,7 @@ class FittingIntegrationTest {
     void cleanFixtures() {
         db.update("DELETE FROM fitting_photos WHERE user_id IN (?, ?)", owner, other);
         db.update("DELETE FROM fitting_records WHERE user_id IN (?, ?)", owner, other);
-        db.update("DELETE FROM dress_designs WHERE owner_user_id IN (?, ?)", owner, other);
+        db.update("DELETE FROM dress_designs WHERE user_id IN (?, ?)", owner, other);
         db.update("DELETE FROM users WHERE user_id IN (?, ?)", owner, other);
     }
 
@@ -71,10 +72,10 @@ class FittingIntegrationTest {
     private long design(long user, String kind, String usage) {
         var marker = UUID.randomUUID().toString();
         db.update("""
-                INSERT INTO dress_designs (owner_user_id, kind, usage_type, free_text)
+                INSERT INTO dress_designs (user_id, kind, usage_type, free_text)
                 VALUES (?, ?, ?, ?)
                 """, user, kind, usage, marker);
-        return db.queryForObject("SELECT id FROM dress_designs WHERE owner_user_id = ? AND free_text = ?",
+        return db.queryForObject("SELECT design_id FROM dress_designs WHERE user_id = ? AND free_text = ?",
                 Long.class, user, marker);
     }
 
@@ -98,7 +99,56 @@ class FittingIntegrationTest {
             .andExpect(jsonPath("$.paths['/me/fittings'].post.responses['201'].content").exists())
             .andExpect(jsonPath("$.paths['/me/fittings'].post.responses['400']").exists())
             .andExpect(jsonPath("$.paths['/me/fittings'].post.responses['401']").exists())
-            .andExpect(jsonPath("$.paths['/me/fittings'].post.responses['404']").exists());
+            .andExpect(jsonPath("$.paths['/me/fittings'].post.responses['404']").exists())
+            .andExpect(jsonPath("$.components.schemas.CreateFittingRequest.properties.shopName.maxLength").value(100))
+            .andExpect(jsonPath("$.components.schemas.CreateFittingRequest.properties.freeText.maxLength").value(100))
+            .andExpect(jsonPath("$.components.schemas.CreateFittingRequest.properties.likedText.maxLength").value(2000))
+            .andExpect(jsonPath("$.components.schemas.CreateFittingRequest.properties.dislikedText.maxLength").value(2000));
+    }
+
+    @Test
+    void rejectsLongTextWithKoreanErrorsBeforeAllocatingANumber() throws Exception {
+        var fields = Map.of("shopName", "샵 이름은 100자 이내로 입력해 주세요.",
+                "likedText", "좋았던 점은 2000자 이내로 입력해 주세요.",
+                "dislikedText", "싫었던 점은 2000자 이내로 입력해 주세요.");
+        for (var field : fields.entrySet()) {
+            var body = json.createObjectNode().put("shopName", "샵").put("rating", 4);
+            body.put(field.getKey(), "가".repeat(30_000));
+            create(body.toString()).andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.code").value("COMMON400"))
+                    .andExpect(jsonPath("$.message").value(field.getValue()));
+        }
+        assertThat(db.queryForObject("SELECT next_fitting_no FROM users WHERE user_id = ?", Long.class, owner))
+                .isEqualTo(1L);
+    }
+
+    @Test
+    void normalizesFreeTextAndCountsUnicodeCodePoints() throws Exception {
+        var emoji = "😀".repeat(100);
+        var body = json.createObjectNode().put("shopName", emoji).put("rating", 4)
+                .put("likedText", "😀".repeat(2000)).put("dislikedText", "가".repeat(2000));
+        create(body.put("freeText", " " + emoji + " ").toString()).andExpect(status().isCreated());
+        create(body.put("freeText", emoji + "😀").toString()).andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("COMMON400"))
+                .andExpect(jsonPath("$.message").value("기타 글은 100자 이내로 입력해 주세요."));
+        create(body.put("freeText", "   ").toString()).andExpect(status().isCreated());
+        assertThat(db.queryForList("SELECT free_text FROM fitting_records WHERE user_id = ? ORDER BY dress_no",
+                String.class, owner)).containsExactly(emoji, null);
+    }
+
+    @Test
+    void givesKoreanMessagesForRequiredFieldsRatingAndPhotoIds() throws Exception {
+        var invalid = Map.of(
+                "{\"shopName\":\" \",\"rating\":4}", "샵 이름을 입력해 주세요.",
+                "{\"shopName\":\"샵\"}", "별점을 입력해 주세요.",
+                "{\"shopName\":\"샵\",\"rating\":6}", "별점은 1부터 5까지의 정수로 입력해 주세요.",
+                "{\"shopName\":\"샵\",\"rating\":4,\"photoMediaIds\":[null]}", "사진 ID를 입력해 주세요.",
+                "{\"shopName\":\"샵\",\"rating\":4,\"photoMediaIds\":[0]}", "사진 ID는 양수여야 합니다.");
+        for (var entry : invalid.entrySet()) {
+            create(entry.getKey()).andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.code").value("COMMON400"))
+                    .andExpect(jsonPath("$.message").value(entry.getValue()));
+        }
     }
 
     @Test
