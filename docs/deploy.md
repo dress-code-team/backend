@@ -16,6 +16,7 @@
 ## 0. 먼저 정할 것
 - AWS 계정, 월 예산, 운영 담당자
 - **도메인 하나.** CloudFront에서 EC2까지 HTTPS로 연결하려면 공인 인증서가 필요하고, AWS 기본 주소(`*.amazonaws.com`)에는 발급되지 않는다. `api-origin.<도메인>`만 쓰면 되고, 화면 주소는 CloudFront 기본 주소(`*.cloudfront.net`)로 시작해도 된다.
+- 첫 배포는 도메인을 사지 않고 DuckDNS 무료 서브도메인을 API 원본에 썼다. 아래의 `api-origin.<도메인>`은 그 주소로 바꿔 읽는다.
 
 ## 1. 계정 준비
 1. 루트 계정에 MFA를 켜고, 작업용 IAM 사용자(또는 IAM Identity Center 사용자)를 만들어 그 계정으로 작업한다.
@@ -36,6 +37,7 @@
    - Public access **No**, 보안 그룹 `dresscode-rds`
    - 마스터 비밀번호는 직접 관리(Self managed)
    - Additional configuration: Initial database name `dresscode`, 자동 백업 7일, 삭제 보호 켜기
+   - AWS 무료 플랜 계정은 자동 백업을 7일로 둘 수 없어 첫 배포는 **1일**이다. 하루보다 오래된 상태로 복원하려면 수동 스냅샷이 필요하다.
 3. 생성 후 **Endpoint**를 적어 둔다.
 
 콘솔에 9.7.4가 없으면 멈추고 확인한다. 로컬·CI와 다른 버전은 같은 테스트를 통과시킨 뒤 쓴다.
@@ -67,7 +69,7 @@ GRANT ALL PRIVILEGES ON dresscode.* TO 'dresscode'@'%';
 2. CloudFront → Functions에서 런타임 `cloudfront-js-2.0`으로 함수 두 개를 만들고 **Publish**한다.
    - `dresscode-api-rewrite`: [`deploy/cloudfront/api-rewrite.js`](../deploy/cloudfront/api-rewrite.js)
    - `dresscode-spa-rewrite`: [`deploy/cloudfront/spa-rewrite.js`](../deploy/cloudfront/spa-rewrite.js)
-3. 배포 생성: 원본 = S3 버킷, **Origin access control** 생성, Default root object `index.html`, Viewer protocol `Redirect HTTP to HTTPS`
+3. 배포 생성: 요금은 **종량제(Pay as you go)**, **WAF는 끈다**(첫 배포의 선택). 원본 = S3 버킷, **Origin access control** 생성, Default root object `index.html`, Viewer protocol `Redirect HTTP to HTTPS`
 4. 원본 추가: `api-origin.<도메인>`, **HTTPS only**, 커스텀 헤더 `X-Origin-Verify` = `openssl rand -hex 32` 결과(8번 `ORIGIN_VERIFY`와 같은 값)
 5. 동작(Behaviors)
 
@@ -120,6 +122,7 @@ sudo docker compose logs --tail=100 api
 - `JWT_SECRET`은 32바이트 이상(`openssl rand -hex 32`).
 - `GOOGLE_CLIENT_ID`는 프론트 `src/auth/google.js`의 값과 같아야 한다. 시크릿은 같은 OAuth 클라이언트의 것을 쓴다.
 - 첫 시작 때 Flyway가 RDS에 테이블을 만든다. `main`의 마이그레이션만 배포한다.
+- 인증서: 443은 CloudFront에서만 열려 있어 Caddy의 `tls-alpn-01` 검증은 실패한다. 첫 배포에서는 이 실패 뒤 80 포트의 `http-01`로 발급됐다. 발급과 갱신을 위해 **80 포트를 닫지 않는다.**
 - `docker compose config`는 비밀값을 그대로 출력하므로 화면 공유 중에 쓰지 않는다.
 
 ## 9. 프론트 올리기
@@ -141,6 +144,20 @@ aws s3 sync dist s3://<버킷> --exclude "assets/*" --cache-control "no-cache"
 | 구글 로그인 | 로그인 후 화면 이동 |
 
 배포한 백엔드·프론트 커밋 SHA를 기록한다.
+
+## 배포 기록
+### 2026-12-13 첫 배포
+- 버전: 백엔드 `9238e4c`, 프론트 `2cde23f`
+- 화면 주소: https://d3gjpalukp1qiu.cloudfront.net
+- 확인: `/api/actuator/health` 200, 비로그인 401, Flyway V1~V5 적용, 인증서 발급, Google 로그인(시크릿 창 포함), 새로고침
+- 확인 필요: 없는 정적 파일의 404, API 원본 직접 접속 차단, 백업 복원
+
+| 문서의 계획 | 실제 |
+| --- | --- |
+| 구매한 도메인의 `api-origin` | DuckDNS 무료 서브도메인 |
+| RDS 자동 백업 7일 | 1일 (무료 플랜 제한) |
+| CloudFront 요금·WAF 지정 없음 | 종량제, WAF 끔 |
+| 인증서 검증 방식 언급 없음 | `tls-alpn-01` 실패(443 제한) 후 `http-01`로 발급 |
 
 ## 갱신과 되돌리기
 - 갱신: 8번의 이미지 전송 후 `.env`의 `IMAGE_TAG`를 바꾸고 `sudo docker compose up -d --no-build`
