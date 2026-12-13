@@ -90,8 +90,10 @@ def schema():
 def ask(label, task, data, final=False):
     payload = dict(model=MODEL, instructions=RULE + "\n" + task,
                    input=json.dumps(data, ensure_ascii=False), store=False,
-                   reasoning={"effort": "low"}, max_output_tokens=3600 if final else 2200,
+                   reasoning={"effort": "low"}, max_output_tokens=8000 if final else 6400,
                    metadata={"pilot": "backend-33", "stage": label, "run": os.environ["GITHUB_RUN_ID"]})
+    if not final:
+        payload["text"] = {"verbosity": "low"}
     if final:
         payload["text"] = {"format": {"type": "json_schema", "name": "review",
                                      "schema": schema(), "strict": True}}
