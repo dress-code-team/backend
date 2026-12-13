@@ -36,14 +36,41 @@ class Pilot(unittest.TestCase):
     @patch.object(p, "gh")
     @patch.object(p, "review")
     def test_approval_only(self, review, gh):
-        previous = dict(id=5, name="B1 pilot #33", app=dict(slug="github-actions"),
-                        conclusion="action_required", completed_at="2026-01-01", output={"summary": "review"})
+        previous = dict(id=5, name=p.CHECK, app=dict(slug="github-actions"),
+                        conclusion="action_required", completed_at="2026-01-01", output={"summary": "review", "title": "중"})
         approval = dict(submitted_at="2026-01-02", state="APPROVED", author_association="MEMBER",
                         commit_id="abc", user=dict(login="member", type="User"), body="B1-33 합의 이슈 등록")
         gh.side_effect = [fixture(), {"check_runs": [previous]}, [approval], {}]
         p.main()
         review.assert_not_called()
         self.assertEqual(gh.call_args.args[1]["conclusion"], "success")
+
+    @patch.object(p, "ask")
+    @patch.object(p, "gh")
+    def test_source_verification(self, gh, ask):
+        import base64
+        name = "src/Service.java"
+        source = "class Service {\n    @Transactional\n    public Result get() {\n        expire();\n    }\n}"
+        gh.return_value = dict(type="file", path=name, encoding="base64",
+                               content=base64.b64encode(source.encode()))
+        finding = dict(level="상", location=name, evidence="@Transactional(readOnly = true)", action="fix")
+        report = dict(findings=[finding], limits="")
+        def verify(status, excerpt):
+            ask.return_value = {"checks": [dict(index=1, status=status, reason="대조", quote=excerpt)]}
+            return p.verify(report, {name: "diff"}, "abc")
+        block = "@Transactional\npublic Result get() {"
+        self.assertTrue(verify("refuted", block)["excluded"])
+        self.assertTrue(verify("confirmed", block)["uncertain"])
+        bad = verify("confirmed", "@Transactional(readOnly=true)")
+        self.assertEqual(p.gate(bad, True)[0], "action_required")
+        finding["evidence"] = "state update"
+        good = verify("confirmed", block)
+        self.assertTrue(good["findings"][0]["url"].endswith("/abc/src/Service.java#L2"))
+        gh.assert_called_with("/contents/src/Service.java?ref=abc")
+        self.assertEqual(p.gate(good, False)[0], "failure")
+
+    def test_ambiguous_quote(self):
+        self.assertIsNone(p.source_line("expire(job);\nexpire(job);", "expire(job);"))
 
     def test_target(self):
         for wrong in (dict(number=32), dict(draft=True), dict(state="closed")):
@@ -79,7 +106,7 @@ class Pilot(unittest.TestCase):
     @patch.object(p, "gh")
     @patch.object(p, "review")
     def test_skip_duplicate(self, review, gh):
-        gh.side_effect = [fixture(), {"check_runs": [dict(id=1, name="B1 pilot #33",
+        gh.side_effect = [fixture(), {"check_runs": [dict(id=1, name=p.CHECK,
                           app=dict(slug="github-actions"), conclusion="success")]}]
         p.main()
         review.assert_not_called()

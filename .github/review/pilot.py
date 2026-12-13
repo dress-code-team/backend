@@ -10,6 +10,7 @@ from pathlib import Path
 
 REPO = "dress-code-team/backend"
 PR = "/pulls/33"
+CHECK = "B1 pilot #33 · source v2"
 MODEL = "gpt-5.4-mini"
 ROLES = (
     "명세 담당. 확정된 수용 조건, API 계약과 구현을 대조하라. 미결정 사항은 중으로 구분하라.",
@@ -78,7 +79,15 @@ def inputs(code, context):
     return [dict(patch=code, context=context), dict(patch=code), dict(patch=code)]
 
 
-def schema():
+def schema(source=False):
+    if source:
+        fields = {"index": {"type": "integer"}, "reason": {"type": "string"},
+                  "quote": {"type": "string"},
+                  "status": {"type": "string", "enum": ["confirmed", "refuted", "uncertain"]}}
+        item = {"type": "object", "properties": fields, "required": list(fields),
+                "additionalProperties": False}
+        return {"type": "object", "additionalProperties": False, "required": ["checks"],
+                "properties": {"checks": {"type": "array", "items": item}}}
     fields = {k: {"type": "string"} for k in ("location", "evidence", "action")}
     fields["level"] = {"type": "string", "enum": ["상", "중", "하"]}
     item = {"type": "object", "properties": fields, "required": list(fields),
@@ -96,9 +105,9 @@ def ask(label, task, data, final=False):
         payload["text"] = {"verbosity": "low"}
     if final:
         payload["text"] = {"format": {"type": "json_schema", "name": "review",
-                                     "schema": schema(), "strict": True}}
+                                     "schema": schema(label == "source"), "strict": True}}
     # Bound total uncached input bytes across three passes before each call.
-    limit = 55000 if final else 155000
+    limit = 55000 if label == "decision" else 155000
     if len(payload["input"].encode()) > limit:
         raise ValueError("Input exceeds pilot budget")
     result = request("https://api.openai.com/v1/responses", os.environ["REVIEW_KEY"], payload)
@@ -120,8 +129,66 @@ def review(code, context):
             " 독립 검토 결과를 근거별로 상호 반증하고 동의, 반박, 등급 조정, 판단 보류를 구분하라.",
             dict(**inputs(code, context)[i], reviews=first)), range(3)))
     return ask("decision", "근거와 반증으로 판정하고 중복과 오탐을 제거하라. 다수결 금지. "
-               "evidence에 재현 조건, 영향 및 반론 결론을 포함하라.",
-               dict(first=first, challenge=debate), True)
+               "location은 paths 목록의 전체 파일 경로 하나만 줄 번호 없이 복사한다. evidence에 재현 조건, 영향 및 반론 결론을 포함하라.",
+               dict(first=first, challenge=debate, paths=list(code)), True)
+
+
+def source_line(source, excerpt):
+    """Resolve a unique verbatim block, ignoring indentation but never tokens."""
+    rows = [s.strip() for s in source.splitlines()]
+    needle = [s.strip() for s in excerpt.strip().splitlines()]
+    if not needle or len(needle) > 12 or len("".join(needle)) < 10:
+        return None
+    matches = [i + 1 for i in range(len(rows)) if rows[i:i + len(needle)] == needle]
+    return matches[0] if len(matches) == 1 else None
+
+
+def verify(report, code, sha):
+    from urllib.parse import quote
+    findings = report["findings"]
+    result = dict(findings=[], limits=report["limits"], excluded=[], uncertain=[])
+    if not findings:
+        return result
+    sources = {}
+    for f in findings:
+        name = f["location"]
+        if name not in code or name in sources:
+            continue
+        blob = gh("/contents/" + quote(name) + "?ref=" + sha)
+        if blob["type"] != "file" or blob["path"] != name or blob["encoding"] != "base64":
+            raise ValueError("Invalid source at PR head")
+        sources[name] = base64.b64decode(blob["content"]).decode("utf-8")
+    if not sources:
+        result["uncertain"].append("모든 후보의 파일 경로가 변경 목록과 일치하지 않습니다.")
+        return result
+    verdicts = ask("source", """각 후보를 독립 검증하라. index는 1부터 시작하며 후보 순서대로 1개씩 반환한다.
+파일 원문이 유일한 코드 근거다. 주석, 문자열, 다른 메서드에 있는 선언과 혼동하지 마라.
+특히 트랜잭션 설정은 해당 메서드와 클래스의 실제 선언을 확인하고 기본값을 임의로 바꾸지 마라.
+근거가 틀리면 refuted, 외부 설정이나 누락 파일 때문에 판정 불가하면 uncertain,
+원문으로 코드 동작과 영향 경로를 확인한 경우만 confirmed. 조건부 위험은 조건을 명시한다.
+quote는 후보 파일에서 핵심 근거가 되는 고유한 연속 1~6줄을 줄 번호 없이 완전하게 복사한다.
+선언 관련 주장이면 애너테이션과 메서드 선언을 함께 인용한다. reason에 검증 결과, 재현 조건과 영향을 쓴다.
+다른 문제를 추가하지 마라.""", dict(candidates=findings, sources=sources), True)["checks"]
+    if len(verdicts) != len(findings):
+        raise ValueError("Missing evidence verdict")
+    for i, (f, v) in enumerate(zip(findings, verdicts), 1):
+        name = f["location"]
+        line = source_line(sources.get(name, ""), v["quote"])
+        if not line or v["index"] != i or not v["reason"].strip():
+            result["uncertain"].append(f"{name} · 인용문 또는 후보 번호 대조 실패")
+            continue
+        loc = f"{name}:{line}"
+        if v["status"] != "confirmed":
+            bucket = "excluded" if v["status"] == "refuted" else "uncertain"
+            result[bucket].append(loc + " · " + v["reason"])
+            continue
+        if (re.search(r"readOnly\s*=\s*true", f["evidence"] + v["reason"])
+                and not re.search(r"@Transactional\s*\([^)]*\breadOnly\s*=\s*true\b", v["quote"])):
+            result["uncertain"].append(loc + " · 읽기 전용 선언을 인용문에서 확인하지 못했습니다.")
+            continue
+        url = f"https://github.com/{REPO}/blob/{sha}/{quote(name)}#L{line}"
+        result["findings"].append(dict(f, location=loc, evidence=v["reason"], url=url))
+    return result
 
 
 def agreed(reviews, author, sha):
@@ -139,6 +206,8 @@ def gate(report, consent):
     levels = {f["level"] for f in report["findings"]}
     if "상" in levels:
         return "failure", "상 · 수정과 재검증 필요"
+    if report.get("uncertain"):
+        return "action_required", "원문 근거 미확인 · 수동 검토 필요"
     if "중" in levels and not consent:
         return "action_required", "중 · 팀원 합의 필요"
     return "success", "추가 조치 없음 · 기존 CI 및 승인 규칙 유지"
@@ -147,10 +216,13 @@ def gate(report, consent):
 def render(report):
     def safe(s):
         return html.escape(s.replace("@", "＠").replace(chr(96), "'"))
-    lines = ["### 독립 검토 3회 · 상호 검증 3회 · 최종 판정 1회"]
+    lines = ["### 독립 검토 3회 · 상호 검증 3회 · 후보 판정 · 커밋 원문 대조"]
     for f in report["findings"]:
-        lines.append("**" + f["level"] + "**\n\n<pre>" +
+        lines.append("**" + f["level"] + "** [원문](" + f["url"] + ")\n\n<pre>" +
                      safe("\n".join(f[k] for k in ("location", "evidence", "action"))) + "</pre>")
+    for key, title in (("excluded", "반증으로 제외"), ("uncertain", "수동 검토 필요")):
+        for note in report[key]:
+            lines.append("**" + title + "**\n\n<pre>" + safe(note) + "</pre>")
     lines.append("검토 한계 · 변경 패치 기준, 실행 검증 제외, .env.example 및 .gitignore 제외\n<pre>"
                  + safe(report["limits"]) + "</pre>")
     return "\n\n".join(lines)
@@ -181,30 +253,14 @@ def preview():
 def main():
     pr = gh(PR)
     sha = validate(pr)
-    if os.environ.get("EVIDENCE_ONLY") == "1" and sha != "e5fd8f695d30e379240cac134551106fddd1005a":
-        return
     runs = gh(f"/commits/{sha}/check-runs?filter=all&per_page=100")["check_runs"]
-    prior = [r for r in runs if r["name"] == "B1 pilot #33" and r["app"]["slug"] == "github-actions"]
+    prior = [r for r in runs if r["name"] == CHECK and r["app"]["slug"] == "github-actions"]
     if prior:
         last = max(prior, key=lambda r: r["id"])
         if last["conclusion"] == "action_required":
-            # Keep the original pilot findings for evaluation, with a pinned evidence correction.
-            if last["id"] == 151012951881 and sha == "e5fd8f695d30e379240cac134551106fddd1005a":
-                summary = last["output"]["summary"]
-                if not summary.startswith("### 원문 대조"):
-                    base = f"https://github.com/{REPO}/blob/{sha}/src/main/java/team/dresscode/domain/design/service/"
-                    note = ("### 원문 대조 · 중 1건 합의 필요, 오탐 1건 제외\n\n"
-                            f"- [Service 146–150행]({base}ImageGenerationService.java#L146-L150) "
-                            "get()은 @Transactional로 선언되어 있습니다. 아래 첫 번째 지적의 readOnly 전제는 오탐입니다.\n"
-                            f"- [Worker 130–134행]({base}ImageGenerationWorker.java#L130-L134) "
-                            "기동 시 모든 PENDING/RUNNING 작업을 실패 처리합니다. 같은 DB에 여러 인스턴스가 "
-                            "동시에 연결되는지 확인하고 단일 인스턴스 전제 또는 개선 계획에 합의해주세요.\n\n"
-                            "Approve 본문에 B1-33 합의 뒤 사유를 남기고 시범 Actions를 재실행하면 합의를 확인합니다.\n\n"
-                            "### 최초 AI 판정 원문\n\n")
-                    gh("/check-runs/" + str(last["id"]), dict(status="completed", conclusion="action_required",
-                       output=dict(title="원문 대조 · 중 1건 합의 필요", summary=note + summary)), "PATCH")
-                    print("Evidence correction applied. No API charge.")
-                    return
+            if last["output"]["title"].startswith("원문 근거 미확인"):
+                print("Manual source verification required")
+                return
             reviews = gh(PR + "/reviews?per_page=100")
             if agreed([r for r in reviews if r["submitted_at"] > last["completed_at"]], pr["user"]["login"], sha):
                 gh("/check-runs/" + str(last["id"]), dict(status="completed", conclusion="success",
@@ -214,17 +270,15 @@ def main():
         if last["conclusion"] in ("failure", "success"):
             print("Already reviewed this SHA. No API charge.")
             return
-    if os.environ.get("EVIDENCE_ONLY") == "1":
-        return
     if len(prior) >= 3:
         raise RuntimeError("Pilot retry limit reached")
-    check = gh("/check-runs", dict(name="B1 pilot #33", head_sha=sha, status="in_progress"))
+    check = gh("/check-runs", dict(name=CHECK, head_sha=sha, status="in_progress"))
     path = "/check-runs/" + str(check["id"])
     try:
         code, context = collect(pr)
         if not os.getenv("REVIEW_KEY"):
             raise RuntimeError("Missing dedicated review secret")
-        report = review(code, context)
+        report = verify(review(code, context), code, sha)
         conclusion, title = gate(report, False)
         summary = f"PR #33 · {sha} · context {context['pin']}\n\n" + render(report)
         if validate(gh(PR)) != sha:
