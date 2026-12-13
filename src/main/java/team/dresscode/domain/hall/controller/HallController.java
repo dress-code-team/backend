@@ -14,7 +14,7 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
-import team.dresscode.common.ApiResponse;
+import team.dresscode.common.response.ApiResponse;
 import team.dresscode.domain.hall.controller.dto.HallRequest;
 import team.dresscode.domain.hall.controller.dto.HallResponse;
 import team.dresscode.domain.hall.repository.HallRepository;
