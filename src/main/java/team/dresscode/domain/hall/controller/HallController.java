@@ -31,7 +31,7 @@ class HallController {
     }
 
     @PutMapping
-    @Operation(summary = "웨딩홀 등록, 수정")
+    @Operation(summary = "웨딩홀 등록, 수정", description = "보낸 값으로 전체를 덮어쓴다. 기존 이름을 유지하려면 name을 함께 보내야 한다.")
     @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "200", description = "COMMON200",
             useReturnTypeSchema = true)
     @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "400",

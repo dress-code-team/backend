@@ -90,7 +90,9 @@ class HallApiTest {
         var body = "{\"mood\":\"OUTDOOR\",\"size\":\"SMALL\",\"name\":\"%s\"}";
         assertThat(put(member, body.formatted("   ")).body()).contains("\"name\":null");
         assertThat(put(member, body.formatted("🌸".repeat(100))).statusCode()).isEqualTo(200);
-        assertThat(put(member, body.formatted("가".repeat(101))).statusCode()).isEqualTo(400);
+        var tooLong = put(member, body.formatted("가".repeat(101)));
+        assertThat(tooLong.statusCode()).isEqualTo(400);
+        assertThat(tooLong.body()).contains("\"message\":\"웨딩홀 이름은 100자 이내로 입력해 주세요.\"");
         assertThat(get(member)).contains("\"name\":\"" + "🌸".repeat(100) + "\"");
     }
 
@@ -114,6 +116,17 @@ class HallApiTest {
     }
 
     @Test
+    void invalidValuesAreExplainedInKorean() throws Exception {
+        var member = signUp();
+        assertThat(put(member, "{\"size\":\"SMALL\"}").body()).contains("분위기를 선택해 주세요.");
+        assertThat(put(member, "{\"mood\":\"bright\",\"size\":\"SMALL\"}").body())
+                .contains("분위기는 BRIGHT, DARK, OUTDOOR 중 하나여야 합니다.");
+        assertThat(put(member, "{\"mood\":\"BRIGHT\"}").body()).contains("크기를 선택해 주세요.");
+        assertThat(put(member, "{\"mood\":\"BRIGHT\",\"size\":\"HUGE\"}").body())
+                .contains("크기는 SMALL, MEDIUM, LARGE 중 하나여야 합니다.");
+    }
+
+    @Test
     void requiresLogin() throws Exception {
         for (var method : new String[] {"GET", "PUT"}) {
             var response = send(method, "/me/hall", null,
@@ -126,7 +139,9 @@ class HallApiTest {
     @Test
     void hallIsRemovedWithItsMember() throws Exception {
         var member = signUp();
-        put(member, "{\"mood\":\"BRIGHT\",\"size\":\"SMALL\"}");
+        assertThat(put(member, "{\"mood\":\"BRIGHT\",\"size\":\"SMALL\"}").statusCode()).isEqualTo(200);
+        assertThat(db.queryForObject("SELECT COUNT(*) FROM user_halls WHERE user_id = ?", Integer.class,
+                member.userId())).isEqualTo(1);
         db.update("DELETE FROM users WHERE user_id = ?", member.userId());
         assertThat(db.queryForObject("SELECT COUNT(*) FROM user_halls WHERE user_id = ?", Integer.class,
                 member.userId())).isZero();

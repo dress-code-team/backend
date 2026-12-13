@@ -5,7 +5,6 @@ import java.util.Optional;
 import org.springframework.stereotype.Service;
 
 import team.dresscode.common.response.ApiException;
-import team.dresscode.common.response.ErrorCode;
 import team.dresscode.domain.hall.repository.HallRepository;
 
 @Service
@@ -22,7 +21,7 @@ public class HallService {
     public HallRepository.Hall save(long userId, String mood, String size, String name) {
         var trimmed = name == null || name.isBlank() ? null : name.strip();
         if (trimmed != null && trimmed.codePointCount(0, trimmed.length()) > MAX_NAME_LENGTH) {
-            throw new ApiException(ErrorCode.COMMON400);
+            throw ApiException.badRequest("웨딩홀 이름은 " + MAX_NAME_LENGTH + "자 이내로 입력해 주세요.");
         }
         var hall = new HallRepository.Hall(userId, mood, size, trimmed);
         halls.save(hall);
