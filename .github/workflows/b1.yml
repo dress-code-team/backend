@@ -2,11 +2,8 @@ name: B1 review
 on:
   issue_comment:
     types: [created, edited, deleted]
-  pull_request_target:
-    branches: [main]
-    types: [opened, reopened, synchronize, ready_for_review, edited]
   workflow_run:
-    workflows: ["B1 approval signal"]
+    workflows: ["B1 review request", "B1 approval signal"]
     types: [completed]
   workflow_dispatch:
     inputs:
@@ -19,24 +16,36 @@ jobs:
   target:
     if: >-
       github.repository_owner == 'dress-code-team' &&
-      (github.event_name == 'pull_request_target' && !github.event.pull_request.draft ||
-       github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' ||
-       github.event_name == 'workflow_run' ||
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'workflow_dispatch' ||
+       github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' ||
        github.event_name == 'issue_comment' && github.event.issue.pull_request &&
-       github.event.comment.user.id == 118531320 && github.event.issue.user.id == 118531320))
+       github.event.comment.user.id == 118531320 && github.event.issue.user.id == 118531320)
     runs-on: ubuntu-latest
     outputs:
       number: ${{ steps.select.outputs.number }}
+      mode: ${{ steps.select.outputs.mode }}
     steps:
       - id: select
         env:
-          NUMBER: ${{ github.event.pull_request.number || github.event.issue.number || inputs.number }}
+          NUMBER: ${{ github.event.issue.number || inputs.number }}
           SIGNAL: ${{ github.event.workflow_run.display_title }}
+          SOURCE: ${{ github.event.workflow_run.path }}
+          EVENT: ${{ github.event.workflow_run.event }}
         run: |
-          if [[ "$GITHUB_EVENT_NAME" == workflow_run ]]; then
-            [[ "$SIGNAL" =~ ^B1-approval-([1-9][0-9]*)$ ]] || exit 0
+          mode=approval
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            mode=review
+          elif [[ "$GITHUB_EVENT_NAME" == workflow_run ]]; then
+            case "$SOURCE:$EVENT" in
+              .github/workflows/b1-request.yml:pull_request) mode=review ;;
+              .github/workflows/b1-approval.yml:pull_request_review) ;;
+              *) exit 0 ;;
+            esac
+            [[ "$SIGNAL" =~ ^B1-${mode}-([1-9][0-9]*)$ ]] || exit 0
             NUMBER="${BASH_REMATCH[1]}"
           fi
+          echo "mode=$mode" >> "$GITHUB_OUTPUT"
           [[ "$NUMBER" =~ ^[1-9][0-9]*$ ]] || exit 1
           if [[ "$GITHUB_REPOSITORY" == dress-code-team/backend && "$NUMBER" == 33 ]]; then exit 0; fi
           echo "number=$NUMBER" >> "$GITHUB_OUTPUT"
@@ -47,7 +56,7 @@ jobs:
     timeout-minutes: 15
     environment: ai-review
     concurrency:
-      group: b1-${{ needs.target.outputs.number }}-${{ (github.event_name == 'workflow_run' || github.event_name == 'issue_comment') && 'approval' || 'review' }}
+      group: b1-${{ needs.target.outputs.number }}-${{ needs.target.outputs.mode }}
       cancel-in-progress: false
     permissions:
       contents: read
@@ -65,7 +74,9 @@ jobs:
       - id: review
         env:
           GH_TOKEN: ${{ github.token }}
-          REVIEW_KEY: ${{ (github.event_name == 'pull_request_target' || github.event_name == 'workflow_dispatch') && secrets.DRESSCODE_PR_REVIEW_KEY || '' }}
+          REVIEW_KEY: ${{ needs.target.outputs.mode == 'review' && secrets.DRESSCODE_PR_REVIEW_KEY || '' }}
+          B1_MODE: ${{ needs.target.outputs.mode }}
+          SIGNAL_SHA: ${{ github.event.workflow_run.head_sha }}
           PR_NUMBER: ${{ needs.target.outputs.number }}
         run: python -I .github/review/review.py
   merge:
@@ -88,6 +99,7 @@ jobs:
           state=$(gh pr view "$NUMBER" --repo "$GITHUB_REPOSITORY" --json headRefOid,baseRefName,reviewDecision,isDraft,state)
           jq -e --arg sha "$HEAD_SHA" '.headRefOid==$sha and .baseRefName=="main" and .reviewDecision!="CHANGES_REQUESTED" and .isDraft==false and .state=="OPEN"' <<<"$state" || exit 0
           # Do not queue a merge before the mandatory checks have been installed.
-          gh api "repos/$GITHUB_REPOSITORY/branches/main" | jq -e --arg ci "${GITHUB_REPOSITORY#*/}-ci" '
-            .protection.required_status_checks.contexts | index($ci) != null and index("ai-review-gate") != null'
+          branch=$(gh api "repos/$GITHUB_REPOSITORY/branches/main")
+          jq -e --arg ci "${GITHUB_REPOSITORY#*/}-ci" '
+            .protection.required_status_checks.contexts | index($ci) != null and index("ai-review-gate") != null' <<<"$branch" || exit 0
           gh pr merge "$NUMBER" --repo "$GITHUB_REPOSITORY" --auto --squash --match-head-commit "$HEAD_SHA"

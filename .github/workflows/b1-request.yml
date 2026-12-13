@@ -1,0 +1,13 @@
+name: B1 review request
+run-name: B1-review-${{ github.event.pull_request.number }}
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, reopened, synchronize, ready_for_review, edited]
+permissions: {}
+jobs:
+  notify:
+    if: "!github.event.pull_request.draft"
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "Request review on the default branch"

@@ -363,15 +363,27 @@ def run_review(pr, sha):
 
 def main():
     pr = gh(PR)
+    if pr["state"] != "open" or pr["draft"] or pr["base"]["ref"] != "main":
+        print("Skipping inactive PR")
+        return
     sha = validate(pr)
-    if os.environ["GITHUB_EVENT_NAME"] in ("issue_comment", "workflow_run"):
+    event = os.environ["GITHUB_EVENT_NAME"]
+    mode = os.environ["B1_MODE"]
+    if event == "workflow_run" and mode == "review":
+        if os.environ.get("SIGNAL_SHA") != sha:
+            print("Skipping outdated review request")
+            return
+        check = run_review(pr, sha)
+    elif event == "workflow_dispatch" and mode == "review":
+        check = run_review(pr, sha)
+    elif event in ("issue_comment", "workflow_run") and mode == "approval":
         # Never trust the signal's result, artifacts or actor; re-read the current head and reviews.
         checks = runs(sha)
         if not checks:
             return
         check = checks[0]
     else:
-        check = run_review(pr, sha)
+        raise ValueError("Invalid review trigger")
     if ready(pr, sha, check) and validate(gh(PR)) == sha:
         with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
             print(f"sha={sha}", file=out)
