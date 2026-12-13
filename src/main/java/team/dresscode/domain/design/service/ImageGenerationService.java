@@ -1,10 +1,14 @@
 package team.dresscode.domain.design.service;
 
+import java.time.Duration;
+import java.time.Instant;
 import java.util.List;
+import java.util.Optional;
 import java.util.concurrent.Executor;
 import java.util.concurrent.RejectedExecutionException;
 
 import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
@@ -32,16 +36,19 @@ public class ImageGenerationService {
     private final ImageStorage storage;
     private final Executor executor;
     private final TransactionTemplate transaction;
+    private final Duration stuckAfter;
 
     public ImageGenerationService(ImageGenerationJobRepository jobs, DressDesignRepository designs,
             ImageGenerationWorker worker, ImageStorage storage,
-            @Qualifier("imageGenerationExecutor") Executor executor, TransactionTemplate transaction) {
+            @Qualifier("imageGenerationExecutor") Executor executor, TransactionTemplate transaction,
+            @Value("${image-generation.stuck-after}") Duration stuckAfter) {
         this.jobs = jobs;
         this.designs = designs;
         this.worker = worker;
         this.storage = storage;
         this.executor = executor;
         this.transaction = transaction;
+        this.stuckAfter = stuckAfter;
     }
 
     /** 한 번에 두 장까지 만들고 나머지는 차례를 기다린다. */
@@ -65,14 +72,16 @@ public class ImageGenerationService {
             requested = transaction.execute(status -> accept(userId, inputDesignId, requestKey));
         } catch (DataIntegrityViolationException e) {
             // 같은 requestKey가 서로 다른 입력으로 동시에 들어와 다른 요청이 먼저 접수됐다.
-            return reuse(jobs.findByUserIdAndRequestKey(userId, requestKey).orElseThrow(() -> e), inputDesignId);
+            return reuse(findByRequestKey(userId, requestKey).orElseThrow(() -> e), inputDesignId);
         }
         if (requested.created()) {
             var jobId = requested.job().jobId();
             try {
                 executor.execute(() -> worker.process(jobId));
             } catch (RejectedExecutionException e) {
+                // 대기열이 가득 찼다. 접수는 됐지만 처리하지 못하므로 실패로 남기고 그 상태를 그대로 알린다.
                 worker.fail(jobId, ImageGenerationException.GENERATION_FAILED);
+                return new Requested(jobs.findById(jobId).map(this::toResult).orElse(requested.job()), true);
             }
         }
         return requested;
@@ -86,7 +95,7 @@ public class ImageGenerationService {
         // 잠금을 가장 먼저 잡는다. 다른 조회를 먼저 하면 그 시점의 스냅샷으로 읽게 돼서(REPEATABLE READ),
         // 잠금을 기다리는 동안 다른 요청이 저장한 작업이 보이지 않는다.
         var locked = designs.findByIdForUpdate(inputDesignId).orElse(null);
-        var existing = jobs.findByUserIdAndRequestKey(userId, requestKey).orElse(null);
+        var existing = findByRequestKey(userId, requestKey).orElse(null);
         if (existing != null) {
             return reuse(existing, inputDesignId);
         }
@@ -99,7 +108,9 @@ public class ImageGenerationService {
         }
         var inProgress = jobs.findFirstByUserIdAndInputDesignIdAndStatusInOrderByIdDesc(
                 userId, inputDesignId, List.of(JobStatus.PENDING, JobStatus.RUNNING)).orElse(null);
-        if (inProgress != null) {
+        if (inProgress != null && !failIfStuck(inProgress)) {
+            // 이 requestKey도 그 작업의 것으로 적어 둔다. 작업이 끝난 뒤 같은 키가 다시 와도 새로 만들지 않는다.
+            jobs.addExtraRequestKey(userId, requestKey, inProgress.getId());
             return new Requested(toResult(inProgress), false);
         }
         var job = jobs.saveAndFlush(new ImageGenerationJob(userId, inputDesignId, requestKey));
@@ -114,9 +125,31 @@ public class ImageGenerationService {
         return new Requested(toResult(job), false);
     }
 
-    @Transactional(readOnly = true)
+    /** 요청할 때 보낸 키이거나, 만드는 중인 작업을 대신 돌려받았던 키로 작업을 찾는다. */
+    private Optional<ImageGenerationJob> findByRequestKey(Long userId, String requestKey) {
+        return jobs.findByUserIdAndRequestKey(userId, requestKey)
+                .or(() -> jobs.findByExtraRequestKey(userId, requestKey));
+    }
+
+    /**
+     * 끝나지 않은 채 너무 오래된 작업은 실패로 바꾼다. 바꿨으면 true.
+     * 처리하던 서버가 결과도 실패도 남기지 못한 경우에 화면이 계속 기다리지 않게 한다.
+     */
+    private boolean failIfStuck(ImageGenerationJob job) {
+        if (!job.isStuck(Instant.now().minus(stuckAfter))) {
+            return false;
+        }
+        job.fail(ImageGenerationException.INTERRUPTED);
+        return true;
+    }
+
+    @Transactional
     public ImageGenerationJobResult get(Long userId, Long jobId) {
         return jobs.findByIdAndUserId(jobId, userId)
+                .map(job -> {
+                    failIfStuck(job);
+                    return job;
+                })
                 .map(this::toResult)
                 .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "DESIGN404", "이미지 생성 작업을 찾을 수 없습니다."));
     }

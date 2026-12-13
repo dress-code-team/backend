@@ -196,7 +196,8 @@ class ImageGenerationJobControllerTest {
             long first = jobIdOf(request(input, key()).andExpect(status().isAccepted()));
 
             // 만드는 중에 새 requestKey로 다시 눌러도 같은 작업을 돌려준다.
-            request(input, key())
+            var reuseKey = key();
+            request(input, reuseKey)
                     .andExpect(status().isOk())
                     .andExpect(jsonPath("$.code").value("COMMON200"))
                     .andExpect(jsonPath("$.data.jobId").value(first));
@@ -207,6 +208,14 @@ class ImageGenerationJobControllerTest {
             release.countDown();
             waitUntilFinished(first);
             waitUntilFinished(second);
+            verify(generator, times(2)).generate(anyString());
+
+            // 작업을 돌려받았던 키를 끝난 뒤에 다시 보내도 새로 만들지 않고 그 작업을 돌려준다.
+            // (reuseKey는 위에서 만드는 중에 보낸 키)
+            request(input, reuseKey)
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.jobId").value(first))
+                    .andExpect(jsonPath("$.data.status").value("SUCCEEDED"));
             verify(generator, times(2)).generate(anyString());
 
             // 끝난 뒤의 다시 만들기는 새 작업이다.
@@ -362,6 +371,83 @@ class ImageGenerationJobControllerTest {
 
     private int count(String fromWhere, Object... args) {
         return db.queryForObject("SELECT COUNT(*) FROM " + fromWhere, Integer.class, args);
+    }
+
+    @Test
+    void removesImageFileWhenJobDisappearsDuringGeneration() throws Exception {
+        long input = builderInput("BASE", "[11]");
+        var generated = new CountDownLatch(1);
+        when(generator.generate(anyString())).thenAnswer(call -> {
+            // 만드는 동안 입력 디자인이 지워지면 작업도 함께 지워진다.
+            db.update("DELETE FROM dress_designs WHERE design_id = ?", input);
+            generated.countDown();
+            return IMAGE;
+        });
+        long before = storedFiles();
+
+        request(input, key()).andExpect(status().isAccepted());
+        assertThat(generated.await(10, TimeUnit.SECONDS)).isTrue();
+
+        // 저장했던 파일이 지워져 파일 수가 그대로다.
+        await().pollDelay(Duration.ofMillis(500)).atMost(Duration.ofSeconds(5))
+                .until(() -> storedFiles() == before);
+        assertThat(count("dress_designs WHERE user_id = ? AND kind = 'GENERATED'", user)).isZero();
+    }
+
+    private long storedFiles() throws Exception {
+        var folder = Path.of("build/test-storage/designs");
+        if (!Files.exists(folder)) {
+            return 0;
+        }
+        try (var files = Files.list(folder)) {
+            return files.count();
+        }
+    }
+
+    @Test
+    void failsJobThatHasBeenRunningTooLong() throws Exception {
+        long input = builderInput("BASE", "[11]");
+        // 처리하던 서버가 결과를 남기지 못하고 멈춘 작업.
+        db.update("""
+                INSERT INTO image_generation_jobs (user_id, input_design_id, request_key, status, created_at)
+                VALUES (?, ?, 'stuck', 'RUNNING', NOW(6) - INTERVAL 1 HOUR)
+                """, user, input);
+        long stuck = db.queryForObject("SELECT job_id FROM image_generation_jobs WHERE request_key = 'stuck'", Long.class);
+        // 방금 접수된 작업은 그대로 둔다.
+        long fresh = builderInput("BASE", "[12]");
+        db.update("""
+                INSERT INTO image_generation_jobs (user_id, input_design_id, request_key, status)
+                VALUES (?, ?, 'fresh', 'RUNNING')
+                """, user, fresh);
+        long running = db.queryForObject("SELECT job_id FROM image_generation_jobs WHERE request_key = 'fresh'", Long.class);
+
+        mvc.perform(getJob(stuck))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("FAILED"))
+                .andExpect(jsonPath("$.data.errorCode").value("INTERRUPTED"))
+                .andExpect(jsonPath("$.data.finishedAt").isNotEmpty());
+        mvc.perform(getJob(running))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("RUNNING"));
+        assertThat(db.queryForObject("SELECT status FROM image_generation_jobs WHERE job_id = ?", String.class, stuck))
+                .isEqualTo("FAILED");
+    }
+
+    @Test
+    void stuckJobDoesNotBlockNewRequestForSameInput() throws Exception {
+        long input = builderInput("BASE", "[11]");
+        db.update("""
+                INSERT INTO image_generation_jobs (user_id, input_design_id, request_key, status, created_at)
+                VALUES (?, ?, 'stuck', 'PENDING', NOW(6) - INTERVAL 1 HOUR)
+                """, user, input);
+        long stuck = db.queryForObject("SELECT job_id FROM image_generation_jobs WHERE request_key = 'stuck'", Long.class);
+
+        long created = jobIdOf(request(input, key()).andExpect(status().isAccepted()));
+
+        assertThat(created).isNotEqualTo(stuck);
+        assertThat(waitUntilFinished(created)).containsEntry("status", "SUCCEEDED");
+        assertThat(db.queryForMap("SELECT status, error_code FROM image_generation_jobs WHERE job_id = ?", stuck))
+                .containsEntry("status", "FAILED").containsEntry("error_code", "INTERRUPTED");
     }
 
     @Test

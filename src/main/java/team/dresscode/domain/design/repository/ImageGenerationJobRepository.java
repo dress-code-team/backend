@@ -5,10 +5,26 @@ import java.util.Optional;
 
 import org.springframework.data.domain.Limit;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 
 public interface ImageGenerationJobRepository extends JpaRepository<ImageGenerationJob, Long> {
     Optional<ImageGenerationJob> findByUserIdAndRequestKey(Long userId, String requestKey);
+
+    /** 만드는 중인 작업을 대신 돌려받았던 requestKey로 그 작업을 찾는다. */
+    @Query(value = """
+            SELECT job.* FROM image_generation_jobs job
+            JOIN image_generation_job_request_keys extra ON extra.job_id = job.job_id
+            WHERE extra.user_id = :userId AND extra.request_key = :requestKey
+            """, nativeQuery = true)
+    Optional<ImageGenerationJob> findByExtraRequestKey(Long userId, String requestKey);
+
+    @Modifying
+    @Query(value = """
+            INSERT INTO image_generation_job_request_keys (user_id, request_key, job_id)
+            VALUES (:userId, :requestKey, :jobId)
+            """, nativeQuery = true)
+    void addExtraRequestKey(Long userId, String requestKey, Long jobId);
 
     Optional<ImageGenerationJob> findByIdAndUserId(Long id, Long userId);
 

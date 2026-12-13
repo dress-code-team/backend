@@ -22,3 +22,13 @@ CREATE TABLE image_generation_jobs (
     CONSTRAINT fk_image_generation_jobs_result FOREIGN KEY (result_design_id)
         REFERENCES dress_designs (design_id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- 만드는 중인 작업을 대신 돌려받은 요청의 requestKey. 같은 키로 다시 보내면 새로 만들지 않고 그 작업을 돌려준다.
+CREATE TABLE image_generation_job_request_keys (
+    user_id BIGINT NOT NULL,
+    request_key VARCHAR(100) NOT NULL,
+    job_id BIGINT NOT NULL,
+    PRIMARY KEY (user_id, request_key),
+    CONSTRAINT fk_image_generation_job_request_keys_job FOREIGN KEY (job_id)
+        REFERENCES image_generation_jobs (job_id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

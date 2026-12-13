@@ -75,6 +75,11 @@ public class ImageGenerationJob {
         this.finishedAt = Instant.now();
     }
 
+    /** 끝나지 않은 채로 cutoff보다 전에 접수된 작업. 처리하던 서버가 결과를 남기지 못한 것으로 본다. */
+    public boolean isStuck(Instant cutoff) {
+        return !isFinished() && createdAt.isBefore(cutoff);
+    }
+
     public boolean isFinished() {
         return status == JobStatus.SUCCEEDED || status == JobStatus.FAILED;
     }
