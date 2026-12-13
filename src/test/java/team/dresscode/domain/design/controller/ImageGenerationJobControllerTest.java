@@ -4,7 +4,10 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.Map;
+import java.util.ArrayList;
 import java.util.UUID;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 
@@ -212,6 +215,49 @@ class ImageGenerationJobControllerTest {
             waitUntilFinished(again);
         } finally {
             release.countDown();
+        }
+    }
+
+    /** 같은 입력에 서로 다른 requestKey가 정확히 동시에 들어와도 작업은 하나만 생긴다. */
+    @Test
+    void createsOneJobWhenDifferentKeysArriveAtTheSameTime() throws Exception {
+        var release = new CountDownLatch(1);
+        when(generator.generate(anyString())).thenAnswer(call -> {
+            release.await(20, TimeUnit.SECONDS);
+            return IMAGE;
+        });
+        long input = builderInput("BASE", "[11]");
+        var token = bearer();
+        int clients = 12;
+        var start = new CountDownLatch(1);
+        var pool = Executors.newFixedThreadPool(clients);
+        try {
+            var calls = new ArrayList<Future<Integer>>();
+            for (int i = 0; i < clients; i++) {
+                calls.add(pool.submit(() -> {
+                    start.await();
+                    return mvc.perform(post("/image-generation-jobs").header("Authorization", token)
+                                    .contentType(MediaType.APPLICATION_JSON)
+                                    .content("{\"inputDesignId\": %d, \"requestKey\": \"%s\"}".formatted(input, key())))
+                            .andReturn().getResponse().getStatus();
+                }));
+            }
+            start.countDown();
+            var statuses = new ArrayList<Integer>();
+            for (var call : calls) {
+                statuses.add(call.get(20, TimeUnit.SECONDS));
+            }
+
+            assertThat(statuses).containsOnly(200, 202);
+            assertThat(statuses.stream().filter(status -> status == 202)).hasSize(1);
+            assertThat(count("image_generation_jobs WHERE input_design_id = ?", input)).isEqualTo(1);
+            release.countDown();
+            waitUntilFinished(db.queryForObject(
+                    "SELECT job_id FROM image_generation_jobs WHERE input_design_id = ?", Long.class, input));
+            verify(generator, times(1)).generate(anyString());
+        } finally {
+            release.countDown();
+            pool.shutdownNow();
         }
     }
 
