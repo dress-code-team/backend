@@ -1,0 +1,12 @@
+name: B1 approval signal
+run-name: B1-approval-${{ github.event.pull_request.number }}
+on:
+  pull_request_review:
+    types: [submitted, dismissed]
+permissions: {}
+jobs:
+  notify:
+    if: github.event.pull_request.base.ref == 'main'
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "Recheck current approvals on the trusted default branch"
