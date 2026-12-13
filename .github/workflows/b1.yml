@@ -1,5 +1,7 @@
 name: B1 review
 on:
+  issue_comment:
+    types: [created, edited, deleted]
   pull_request_target:
     branches: [main]
     types: [opened, reopened, synchronize, ready_for_review, edited]
@@ -18,14 +20,17 @@ jobs:
     if: >-
       github.repository_owner == 'dress-code-team' &&
       (github.event_name == 'pull_request_target' && !github.event.pull_request.draft ||
-       github.ref == 'refs/heads/main' && github.event_name != 'pull_request_target')
+       github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' ||
+       github.event_name == 'workflow_run' ||
+       github.event_name == 'issue_comment' && github.event.issue.pull_request &&
+       github.event.comment.user.id == 118531320 && github.event.issue.user.id == 118531320))
     runs-on: ubuntu-latest
     outputs:
       number: ${{ steps.select.outputs.number }}
     steps:
       - id: select
         env:
-          NUMBER: ${{ github.event.pull_request.number || inputs.number }}
+          NUMBER: ${{ github.event.pull_request.number || github.event.issue.number || inputs.number }}
           SIGNAL: ${{ github.event.workflow_run.display_title }}
         run: |
           if [[ "$GITHUB_EVENT_NAME" == workflow_run ]]; then
@@ -42,7 +47,7 @@ jobs:
     timeout-minutes: 15
     environment: ai-review
     concurrency:
-      group: b1-${{ needs.target.outputs.number }}-${{ github.event_name }}
+      group: b1-${{ needs.target.outputs.number }}-${{ (github.event_name == 'workflow_run' || github.event_name == 'issue_comment') && 'approval' || 'review' }}
       cancel-in-progress: false
     permissions:
       contents: read
@@ -60,7 +65,7 @@ jobs:
       - id: review
         env:
           GH_TOKEN: ${{ github.token }}
-          REVIEW_KEY: ${{ github.event_name != 'workflow_run' && secrets.DRESSCODE_PR_REVIEW_KEY || '' }}
+          REVIEW_KEY: ${{ (github.event_name == 'pull_request_target' || github.event_name == 'workflow_dispatch') && secrets.DRESSCODE_PR_REVIEW_KEY || '' }}
           PR_NUMBER: ${{ needs.target.outputs.number }}
         run: python -I .github/review/review.py
   merge:
@@ -81,5 +86,8 @@ jobs:
           HEAD_SHA: ${{ needs.evaluate.outputs.sha }}
         run: |
           state=$(gh pr view "$NUMBER" --repo "$GITHUB_REPOSITORY" --json headRefOid,baseRefName,reviewDecision,isDraft,state)
-          jq -e --arg sha "$HEAD_SHA" '.headRefOid==$sha and .baseRefName=="main" and .reviewDecision=="APPROVED" and .isDraft==false and .state=="OPEN"' <<<"$state" || exit 0
+          jq -e --arg sha "$HEAD_SHA" '.headRefOid==$sha and .baseRefName=="main" and .reviewDecision!="CHANGES_REQUESTED" and .isDraft==false and .state=="OPEN"' <<<"$state" || exit 0
+          # Do not queue a merge before the mandatory checks have been installed.
+          gh api "repos/$GITHUB_REPOSITORY/branches/main" | jq -e --arg ci "${GITHUB_REPOSITORY#*/}-ci" '
+            .protection.required_status_checks.contexts | index($ci) != null and index("ai-review-gate") != null'
           gh pr merge "$NUMBER" --repo "$GITHUB_REPOSITORY" --auto --squash --match-head-commit "$HEAD_SHA"

@@ -27,37 +27,56 @@ class Review(unittest.TestCase):
             with self.assertRaises(ValueError):
                 p.validate(fixture() | {"number": 33})
 
+    owner = dict(id=118531320, login="wjdekdns1028", type="User")
+    when = "2026-12-13T03:00:00Z"
+    later = "2026-12-13T03:01:00Z"
+
     @patch.object(p, "can_write", return_value=True)
     @patch.object(p, "gh")
-    def test_approval(self, gh, can_write):
-        row = dict(state="APPROVED", commit_id="abc", user=dict(login="other", type="User"),
-                   submitted_at="2026-12-12")
+    def test_only_maintainer_on_current_revision(self, gh, can_write):
+        row = dict(state="APPROVED", commit_id="abc", user=self.owner, submitted_at=self.later)
         gh.return_value = [row]
-        self.assertTrue(p.approvals(fixture(), "2026-12-11"))
-        self.assertFalse(p.approvals(fixture(), "2026-12-13"))
-        for change in [dict(commit_id="old"), dict(user=dict(login="dev", type="User")),
-                       dict(user=dict(login="bot", type="Bot"))]:
+        self.assertTrue(p.approvals(fixture(), self.when))
+        for change in [dict(commit_id="old"), dict(user=self.owner | {"id": 1}),
+                       dict(user=self.owner | {"type": "Bot"}), dict(submitted_at=self.when)]:
             gh.return_value = [row | change]
-            self.assertFalse(p.approvals(fixture()))
-        gh.return_value = [row, row | {"state": "DISMISSED"}]
-        self.assertFalse(p.approvals(fixture()))
+            self.assertFalse(p.approvals(fixture(), self.when))
+        for state in ("DISMISSED", "CHANGES_REQUESTED"):
+            gh.return_value = [row, row | {"state": state}]
+            self.assertFalse(p.approvals(fixture(), self.when))
+
+    @patch.object(p, "can_write", return_value=True)
+    @patch.object(p, "gh")
+    def test_scoped_self_approval(self, gh, can_write):
+        pr = fixture() | {"user": self.owner}
+        row = dict(user=self.owner, body="/maintainer-approve", created_at=self.later, updated_at=self.later)
+        gh.return_value = [row]
+        self.assertTrue(p.approvals(pr, self.when))
+        self.assertTrue(gh.call_args.args[0].startswith("/issues/42/comments?"))
+        for change in [dict(user=self.owner | {"id": 1}), dict(created_at=self.when, updated_at=self.when),
+                       dict(updated_at="changed"), dict(body="> /maintainer-approve")]:
+            gh.return_value = [row | change]
+            self.assertFalse(p.approvals(pr, self.when))
         gh.return_value = [row]
         can_write.return_value = False
-        self.assertFalse(p.approvals(fixture()))
+        self.assertFalse(p.approvals(pr, self.when))
 
     @patch.object(p, "approvals", return_value=True)
     @patch.object(p, "gh")
     def test_ready(self, gh, approvals):
-        c = dict(id=9, conclusion="action_required", completed_at="now",
-                 output={"title": "중 · 팀원 합의 필요", "summary": "evidence"})
+        c = dict(id=9, conclusion="action_required", external_id=p.prefix("abc") + self.when,
+                 output={"title": "최종 승인 대기", "summary": "evidence"})
         gh.return_value = fixture()
         self.assertTrue(p.ready(fixture(), "abc", c))
-        approvals.assert_called_once_with(fixture(), "now")
+        approvals.assert_called_once_with(fixture(), self.when)
         self.assertEqual(gh.call_args.args[1]["conclusion"], "success")
         for status in ["failure", "neutral", "skipped", None]:
             self.assertFalse(p.ready(fixture(), "abc", c | {"conclusion": status}))
-        c["output"]["title"] = "원문 근거 미확인"
-        self.assertFalse(p.ready(fixture(), "abc", c))
+        self.assertFalse(p.ready(fixture(), "abc", c | {"external_id": p.prefix("abc")}))
+        self.assertFalse(p.ready(fixture(), "other", c))
+        approvals.return_value = False
+        self.assertFalse(p.ready(fixture(), "abc", c | {"conclusion": "success"}))
+        self.assertEqual(gh.call_args.args[1]["conclusion"], "action_required")
 
     @patch.object(p, "runs", return_value=[{"conclusion": "success"}])
     @patch.object(p, "review")

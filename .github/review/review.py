@@ -241,40 +241,68 @@ def render(report):
     return "\n\n".join(lines)
 
 
-def approvals(pr, after=""):
-    latest = {}
-    for page in range(1, 11):
-        rows = gh(f"{PR}/reviews?per_page=100&page={page}")
-        for row in rows:
-            if row["state"] in ("APPROVED", "CHANGES_REQUESTED", "DISMISSED"):
-                latest[row["user"]["login"]] = row
-        if len(rows) < 100:
-            break
+MAINTAINER = "wjdekdns1028"
+MAINTAINER_ID = 118531320
+COMMAND = "/maintainer-approve"
+
+
+def maintainer(user):
+    return (user.get("type") == "User" and user.get("id") == MAINTAINER_ID
+            and user.get("login") == MAINTAINER)
+
+
+def approvals(pr, after):
+    own = maintainer(pr["user"])
+    if own:
+        # A newly published gate binds the timestamp to this PR and this head.
+        route = f"/issues/{NUMBER}/comments?since={quote(after)}"
     else:
-        raise RuntimeError("Review history exceeds limit")
-    return any(name != pr["user"]["login"] and row["user"]["type"] == "User"
-               and row["state"] == "APPROVED" and row["commit_id"] == pr["head"]["sha"]
-               and row["submitted_at"] > after and can_write(name)
-               for name, row in latest.items())
+        route = f"{PR}/reviews?"
+    decision = False
+    for page in range(1, 11):
+        rows = gh(f"{route}&per_page=100&page={page}")
+        for row in rows:
+            if not maintainer(row.get("user") or {}):
+                continue
+            if own:
+                if ((row.get("body") or "").strip() == COMMAND
+                        and row["created_at"] == row["updated_at"] and row["created_at"] > after):
+                    decision = True
+            elif row["state"] in ("APPROVED", "CHANGES_REQUESTED", "DISMISSED"):
+                decision = (row["state"] == "APPROVED" and row["commit_id"] == pr["head"]["sha"]
+                            and row["submitted_at"] > after)
+        if len(rows) < 100:
+            return decision and can_write(MAINTAINER)
+    raise RuntimeError("Approval history exceeds limit")
+
+
+def prefix(sha):
+    return f"b1-c-{NUMBER}-{sha}:"
 
 
 def runs(sha):
     checks = gh(f"/commits/{sha}/check-runs?filter=all&check_name={CHECK}&per_page=100")
     return sorted((c for c in checks["check_runs"] if c["app"]["slug"] == "github-actions"
-                   and c["external_id"] == f"b1-{NUMBER}-{sha}"), key=lambda c: -c["id"])
+                   and (c.get("external_id") or "").startswith(prefix(sha))), key=lambda c: -c["id"])
 
 
 def ready(pr, sha, check):
-    title = check["output"]["title"] or ""
-    if check["conclusion"] == "action_required" and title.startswith("중 ·"):
-        if not approvals(pr, check["completed_at"]):
-            return False
-        if validate(gh(PR)) != sha:
-            raise ValueError("Stale approval")
-        gh("/check-runs/" + str(check["id"]), dict(status="completed", conclusion="success",
-           output=dict(title="중 · 팀원 승인 확인", summary=check["output"]["summary"])), "PATCH")
-        return True
-    return check["conclusion"] == "success" and approvals(pr)
+    # Only the AI pass path writes a decision timestamp. Failures never reach this branch.
+    key = check.get("external_id") or ""
+    if not key.startswith(prefix(sha)) or check.get("conclusion") not in ("success", "action_required"):
+        return False
+    after = key[len(prefix(sha)):]
+    if not re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", after):
+        return False
+    allowed = approvals(pr, after)
+    if validate(gh(PR)) != sha:
+        raise ValueError("Stale approval")
+    if allowed != (check["conclusion"] == "success"):
+        gh("/check-runs/" + str(check["id"]), dict(status="completed",
+           conclusion="success" if allowed else "action_required",
+           output=dict(title="AI 검증 및 최종 승인 완료" if allowed else "최종 승인 대기",
+                       summary=check["output"]["summary"])), "PATCH")
+    return allowed
 
 
 def run_review(pr, sha):
@@ -282,14 +310,14 @@ def run_review(pr, sha):
     if prior and prior[0]["conclusion"] == "success":
         return prior[0]
     if prior and prior[0]["conclusion"] == "action_required":
-        if prior[0]["output"]["title"].startswith("중 ·") or os.getenv("GITHUB_EVENT_NAME") != "workflow_dispatch":
+        if prior[0]["external_id"] != prefix(sha) or os.getenv("GITHUB_EVENT_NAME") != "workflow_dispatch":
             return prior[0]
     if prior and prior[0]["output"]["title"] == "상 · 수정과 재검증 필요":
         return prior[0]
     if len(prior) >= 3:
         raise RuntimeError("Retry limit reached")
     check = gh("/check-runs", dict(name=CHECK, head_sha=sha, status="in_progress",
-                                    external_id=f"b1-{NUMBER}-{sha}"))
+                                    external_id=prefix(sha)))
     path = "/check-runs/" + str(check["id"])
     try:
         if os.getenv("GITHUB_EVENT_NAME") != "workflow_dispatch" and not can_write(pr["user"]["login"]):
@@ -303,12 +331,19 @@ def run_review(pr, sha):
         report = verify(review(code, context), code, sha)
         conclusion, title = gate(report, False)
         summary = f"PR #{NUMBER} · {sha} · context {context['pin']}\n\n" + render(report)
-        if conclusion == "action_required" and title.startswith("중 ·"):
-            summary += "\n\n결과 확인 후 작성자 외 팀원 한 명이 Approve하면 합의로 처리됩니다."
+        eligible = conclusion == "success" or title.startswith("중 ·")
+        if eligible:
+            instruction = (f"PR 대화 탭에 새 댓글로 `{COMMAND}`만 입력" if maintainer(pr["user"])
+                           else "Files changed에서 Approve")
+            summary += f"\n\n{MAINTAINER}님이 이 결과 게시 후 {instruction}하면 최종 승인됩니다."
+            conclusion, title = "action_required", "최종 승인 대기 · " + title
         if validate(gh(PR)) != sha:
             raise ValueError("Stale report")
-        return gh(path, dict(status="completed", conclusion=conclusion,
-                             output=dict(title=title, summary=summary)), "PATCH")
+        published = gh(path, dict(status="completed", conclusion=conclusion,
+                                  output=dict(title=title, summary=summary)), "PATCH")
+        if eligible:
+            published = gh(path, dict(external_id=prefix(sha) + published["completed_at"]), "PATCH")
+        return published
     except Exception:
         gh(path, dict(status="completed", conclusion="failure", output=dict(
             title="검토 미완료", summary="Actions 실행 기록을 확인하고 재실행하세요.")), "PATCH")
@@ -329,7 +364,7 @@ def run_review(pr, sha):
 def main():
     pr = gh(PR)
     sha = validate(pr)
-    if os.environ["GITHUB_EVENT_NAME"] == "workflow_run":
+    if os.environ["GITHUB_EVENT_NAME"] in ("issue_comment", "workflow_run"):
         # Never trust the signal's result, artifacts or actor; re-read the current head and reviews.
         checks = runs(sha)
         if not checks:
