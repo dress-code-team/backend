@@ -297,18 +297,25 @@ class ImageGenerationJobControllerTest {
     }
 
     @Test
-    void jobsAreRemovedWithTheirMember() throws Exception {
-        long input = builderInput("BASE", "[11]");
+    void designsAndJobsAreRemovedWithTheirMember() throws Exception {
+        long input = builderInput("BASE", "[11, 23]");
         var job = waitUntilFinished(jobIdOf(request(input, key()).andExpect(status().isAccepted())));
-        // 지우기 전에 작업이 실제로 저장돼 있는지 먼저 확인한다.
+        // 지우기 전에 입력, 결과, 태그, 작업이 실제로 저장돼 있는지 먼저 확인한다.
         assertThat(job).containsEntry("status", "SUCCEEDED").containsEntry("user_id", user);
-        assertThat(db.queryForObject("SELECT COUNT(*) FROM image_generation_jobs WHERE user_id = ?", Integer.class, user))
-                .isEqualTo(1);
+        long result = ((Number) job.get("result_design_id")).longValue();
+        assertThat(count("dress_designs WHERE design_id IN (?, ?)", input, result)).isEqualTo(2);
+        assertThat(count("design_tags WHERE design_id = ?", input)).isEqualTo(2);
+        assertThat(count("image_generation_jobs WHERE user_id = ?", user)).isEqualTo(1);
 
         db.update("DELETE FROM users WHERE user_id = ?", user);
 
-        assertThat(db.queryForObject("SELECT COUNT(*) FROM image_generation_jobs WHERE user_id = ?", Integer.class, user))
-                .isZero();
+        assertThat(count("dress_designs WHERE design_id IN (?, ?)", input, result)).isZero();
+        assertThat(count("design_tags WHERE design_id = ?", input)).isZero();
+        assertThat(count("image_generation_jobs WHERE user_id = ?", user)).isZero();
+    }
+
+    private int count(String fromWhere, Object... args) {
+        return db.queryForObject("SELECT COUNT(*) FROM " + fromWhere, Integer.class, args);
     }
 
     @Test
