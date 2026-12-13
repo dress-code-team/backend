@@ -1,0 +1,8 @@
+# API_DOMAIN의 인증서를 자동으로 발급·갱신한다.
+{$API_DOMAIN} {
+	# CloudFront가 붙여 주는 헤더가 없는 직접 요청은 거절한다.
+	@direct not header X-Origin-Verify {$ORIGIN_VERIFY}
+	respond @direct 403
+
+	reverse_proxy api:8080
+}

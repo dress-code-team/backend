@@ -1,0 +1,9 @@
+# 빌드에 필요한 것만 보낸다. .env 같은 비밀 파일이 이미지에 들어가지 않는다.
+*
+!gradlew
+!settings.gradle
+!build.gradle
+!gradle
+!src/main
+# 로컬 전용 설정은 운영 이미지에서 뺀다.
+src/main/resources/application-local.properties
