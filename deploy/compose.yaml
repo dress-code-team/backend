@@ -1,0 +1,42 @@
+# 운영용. DB는 RDS를 쓰므로 MySQL 컨테이너가 없다. 절차는 docs/deploy.md
+name: dresscode-prod
+
+services:
+  api:
+    image: dresscode-api:${IMAGE_TAG:?set IMAGE_TAG}
+    build:
+      context: ..
+    environment:
+      DB_URL: jdbc:mysql://${RDS_HOST:?set RDS_HOST}:3306/dresscode?sslMode=${DB_SSL_MODE:-VERIFY_IDENTITY}
+      DB_USER: ${DB_USER:?set DB_USER}
+      DB_PASSWORD: ${DB_PASSWORD:?set DB_PASSWORD}
+      JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET}
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:?set GOOGLE_CLIENT_ID}
+      GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:?set GOOGLE_CLIENT_SECRET}
+    restart: unless-stopped
+    logging: &logging
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"
+
+  caddy:
+    image: caddy:2
+    environment:
+      API_DOMAIN: ${API_DOMAIN:?set API_DOMAIN}
+      ORIGIN_VERIFY: ${ORIGIN_VERIFY:?set ORIGIN_VERIFY}
+    ports:
+      - "${HTTP_PORT:-80}:80"
+      - "${HTTPS_PORT:-443}:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - api
+    restart: unless-stopped
+    logging: *logging
+
+volumes:
+  caddy_data:
+  caddy_config:
