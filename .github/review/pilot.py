@@ -161,6 +161,15 @@ def preview():
         print("## #33 입력 검증 완료", validate(pr), "context", context["pin"],
               f"{len(code)}개 패치 · 독립 입력 크기 {sizes} bytes",
               "이 단계에서는 모델 호출 없이 입력만 확인합니다.", sep="\n\n", file=out)
+        print("\n### 모의 판정 · 실제 PR의 결함이 아닙니다\n",
+              "|입력|합의|예상 검사 결과|\n|---|---|---|", sep="\n", file=out)
+        for level, consent in [("상", True), ("중", False), ("중", True), ("하", False)]:
+            state, title = gate({"findings": [{"level": level}]}, consent)
+            print(f"|{level}|{'있음' if consent else '없음'}|{state} · {title}|", file=out)
+        print("\n팀원은 이 실행의 **Re-run all jobs**로 #33 최신 커밋을 다시 검사할 수 있습니다. "
+              "유료 단계는 B1_PILOT 변수가 33일 때만 실행합니다. "
+              "실제 중 판정은 팀원이 Approve 본문에 **B1-33 합의 사유**를 한 줄로 남긴 뒤 재실행하세요. "
+              "상 판정은 수정 커밋을 올린 뒤 재실행하세요. 기존 병합 규칙은 유지됩니다.", file=out)
 
 
 def main():
@@ -205,7 +214,7 @@ def main():
             for stage, (i, o) in sorted(USAGE.items()):
                 print(f"|{stage}|{i}|{o}|", file=out)
             cost = sum(i * .75 + o * 4.5 for i, o in USAGE.values()) / 1e6
-            print(f"\n응답 수신분 추정액 (캐시 할인 전) USD {cost:.5f}", file=out)
+            print(f"\n응답 수신분 추정액 (캐시 할인 전) USD {cost:.8f}", file=out)
     with Path(os.environ["GITHUB_STEP_SUMMARY"]).open("a", encoding="utf-8") as out:
         print(title, summary, sep="\n\n", file=out)
 

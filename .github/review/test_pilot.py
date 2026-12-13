@@ -13,6 +13,38 @@ def fixture():
 
 
 class Pilot(unittest.TestCase):
+    @patch.object(p, "collect", return_value=({"src/test.java": "patch"}, {"pin": "spec"}))
+    @patch.object(p, "gh")
+    @patch.object(p, "request")
+    def test_seven_responses(self, request, gh, collect):
+        gh.side_effect = [fixture(), {"check_runs": []}, {"id": 1}, fixture(), {}]
+        def fake(url, key, payload):
+            label = payload["metadata"]["stage"]
+            text = '{"findings":[],"limits":"test"}' if label == "decision" else label
+            return dict(status="completed", usage=dict(input_tokens=100, output_tokens=20),
+                        output=[dict(type="message", content=[dict(type="output_text", text=text)])])
+        request.side_effect = fake
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {
+                "REVIEW_KEY": "mock", "GITHUB_RUN_ID": "test", "GITHUB_STEP_SUMMARY": str(Path(tmp) / "summary")}):
+            p.main()
+            summary = (Path(tmp) / "summary").read_text(encoding="utf-8")
+            self.assertIn("0.00115500", summary)
+            self.assertNotIn("mock", summary)
+        self.assertEqual(request.call_count, 7)
+        self.assertEqual(gh.call_args.args[1]["conclusion"], "success")
+
+    @patch.object(p, "gh")
+    @patch.object(p, "review")
+    def test_approval_only(self, review, gh):
+        previous = dict(id=5, name="B1 pilot #33", app=dict(slug="github-actions"),
+                        conclusion="action_required", completed_at="2026-01-01", output={"summary": "review"})
+        approval = dict(submitted_at="2026-01-02", state="APPROVED", author_association="MEMBER",
+                        commit_id="abc", user=dict(login="member", type="User"), body="B1-33 합의 이슈 등록")
+        gh.side_effect = [fixture(), {"check_runs": [previous]}, [approval], {}]
+        p.main()
+        review.assert_not_called()
+        self.assertEqual(gh.call_args.args[1]["conclusion"], "success")
+
     def test_target(self):
         for wrong in (dict(number=32), dict(draft=True), dict(state="closed")):
             with self.assertRaises(ValueError):
