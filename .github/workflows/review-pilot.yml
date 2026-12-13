@@ -1,0 +1,48 @@
+name: B1 review pilot (backend 33)
+on:
+  push:
+    branches: [pilot/review-33]
+  workflow_dispatch:
+permissions: {}
+concurrency:
+  group: pilot-backend-33
+  cancel-in-progress: false
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+      issues: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/review
+      - run: python -I -m unittest discover -s .github/review
+      - name: Validate pilot inputs without model access
+        working-directory: .github/review
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python -c "import pilot as p; p.preview()"
+  review:
+    needs: test
+    if: github.repository == 'dress-code-team/backend' && github.ref == 'refs/heads/pilot/review-33' && vars.B1_PILOT == '33'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    environment: pr-review-33
+    permissions:
+      contents: read
+      pull-requests: read
+      issues: read
+      checks: write
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/review
+      - name: Review PR 33 without running its code
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REVIEW_KEY: ${{ secrets.DRESSCODE_PR_REVIEW_KEY }}
+        run: python -I .github/review/pilot.py
