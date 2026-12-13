@@ -76,6 +76,7 @@ GRANT ALL PRIVILEGES ON dresscode.* TO 'dresscode'@'%';
    | 항목 | 기본 `*` | `/api/*` |
    | --- | --- | --- |
    | 원본 | S3 | api-origin |
+   | Viewer protocol policy | Redirect HTTP to HTTPS | **HTTPS Only** |
    | 허용 메서드 | GET, HEAD | GET, HEAD, OPTIONS, PUT, POST, PATCH, DELETE |
    | 캐시 정책 | CachingOptimized | **CachingDisabled** |
    | 원본 요청 정책 | 없음 | **AllViewerExceptHostHeader** |
@@ -161,4 +162,13 @@ aws s3 sync dist s3://<버킷> --exclude "assets/*" --cache-control "no-cache"
 
 ## 갱신과 되돌리기
 - 갱신: 8번의 이미지 전송 후 `.env`의 `IMAGE_TAG`를 바꾸고 `sudo docker compose up -d --no-build`
+- `Caddyfile` 변경: 내용만 바뀌면 `up -d`는 Caddy 컨테이너를 다시 만들지 않으므로 복사한 뒤 검증하고 다시 읽힌다. 검증에 실패하면 재로드하지 않는다.
+  ```bash
+  # 내 컴퓨터의 백엔드 저장소
+  scp -i <키.pem> deploy/Caddyfile ubuntu@<Elastic IP>:dresscode/
+  # EC2
+  cd ~/dresscode
+  sudo docker compose exec caddy caddy validate --config /etc/caddy/Caddyfile &&
+  sudo docker compose exec caddy caddy reload --config /etc/caddy/Caddyfile
+  ```
 - 되돌리기: `IMAGE_TAG`를 이전 값으로 바꾸고 같은 명령. **DB 마이그레이션은 되돌아가지 않으므로** 스키마가 바뀐 배포 전에는 RDS 스냅샷을 만든다.

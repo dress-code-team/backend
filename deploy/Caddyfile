@@ -1,3 +1,15 @@
+# 502 같은 오류 로그에는 요청 헤더가 남으므로 원본 인증값은 지우고 기록한다.
+{
+	log default {
+		format filter {
+			wrap json
+			fields {
+				request>headers>X-Origin-Verify delete
+			}
+		}
+	}
+}
+
 # API_DOMAIN의 인증서를 자동으로 발급·갱신한다.
 {$API_DOMAIN} {
 	# CloudFront가 붙여 주는 헤더가 없는 직접 요청은 거절한다.
