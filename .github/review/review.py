@@ -368,7 +368,16 @@ def main():
         return
     sha = validate(pr)
     event = os.environ["GITHUB_EVENT_NAME"]
-    mode = os.environ["B1_MODE"]
+    # Old runs can load the new main script. Only manual dispatch may default to review.
+    mode = os.getenv("B1_MODE")
+    if not mode:
+        if event == "workflow_dispatch":
+            mode = "review"
+        elif event in ("workflow_run", "issue_comment"):
+            mode = "approval"
+        else:
+            print("Skipping unsupported legacy trigger")
+            return
     if event == "workflow_run" and mode == "review":
         if os.environ.get("SIGNAL_SHA") != sha:
             print("Skipping outdated review request")

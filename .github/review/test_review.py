@@ -53,6 +53,21 @@ class Review(unittest.TestCase):
         runs.assert_not_called()
         run_review.assert_not_called()
 
+    @patch.object(p, "ready", return_value=False)
+    @patch.object(p, "runs", return_value=[])
+    @patch.object(p, "run_review")
+    @patch.object(p, "gh")
+    def test_legacy_run_without_mode(self, gh, run_review, runs, ready):
+        gh.return_value = fixture()
+        with patch.dict(os.environ, GITHUB_EVENT_NAME="workflow_run"):
+            os.environ.pop("B1_MODE", None)
+            p.main()
+            runs.assert_called_once_with("abc")
+            run_review.assert_not_called()
+            os.environ["GITHUB_EVENT_NAME"] = "workflow_dispatch"
+            p.main()
+            run_review.assert_called_once_with(fixture(), "abc")
+
     def test_target(self):
         self.assertEqual(p.validate(fixture()), "abc")
         for wrong in (dict(number=32), dict(draft=True), dict(state="closed")):
