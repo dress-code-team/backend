@@ -7,6 +7,8 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.util.UUID;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.CacheControl;
@@ -17,6 +19,7 @@ import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
 @Configuration
 class LocalImageStorage implements ImageStorage, WebMvcConfigurer {
     static final String URL_PREFIX = "/files/";
+    private static final Logger log = LoggerFactory.getLogger(LocalImageStorage.class);
 
     private final Path root;
     private final String publicBaseUrl;
@@ -41,6 +44,19 @@ class LocalImageStorage implements ImageStorage, WebMvcConfigurer {
             throw new UncheckedIOException(e);
         }
         return key;
+    }
+
+    @Override
+    public void delete(String key) {
+        var file = root.resolve(key).normalize();
+        if (!file.startsWith(root)) {
+            return;
+        }
+        try {
+            Files.deleteIfExists(file);
+        } catch (IOException e) {
+            log.warn("이미지 파일을 지우지 못했습니다 key={}", key, e);
+        }
     }
 
     @Override

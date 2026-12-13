@@ -5,6 +5,9 @@ public interface ImageStorage {
     /** 파일을 저장하고 저장 위치(key)를 돌려준다. folder는 "designs"처럼 종류를 나누는 이름이다. */
     String save(String folder, String extension, byte[] content);
 
+    /** 저장한 파일을 지운다. 이미 없거나 지우지 못해도 예외를 던지지 않는다. */
+    void delete(String key);
+
     /** 저장 위치(key)를 화면이 읽을 수 있는 주소로 바꾼다. key가 없으면 null이다. */
     String urlOf(String key);
 }

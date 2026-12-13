@@ -23,6 +23,7 @@ import team.dresscode.domain.design.repository.JobStatus;
 public class ImageGenerationWorker implements ApplicationRunner {
     private static final Logger log = LoggerFactory.getLogger(ImageGenerationWorker.class);
     private static final String FOLDER = "designs";
+    private static final int FAIL_ATTEMPTS = 3;
 
     private final ImageGenerationJobRepository jobs;
     private final DressDesignRepository designs;
@@ -51,7 +52,15 @@ public class ImageGenerationWorker implements ApplicationRunner {
             }
             var image = generator.generate(prompt);
             var imageKey = storage.save(FOLDER, image.extension(), image.content());
-            transaction.executeWithoutResult(status -> succeed(jobId, imageKey));
+            var recorded = false;
+            try {
+                recorded = Boolean.TRUE.equals(transaction.execute(status -> succeed(jobId, imageKey)));
+            } finally {
+                // 결과를 남기지 못했으면 아무도 가리키지 않는 파일이 되므로 지운다.
+                if (!recorded) {
+                    storage.delete(imageKey);
+                }
+            }
         } catch (ImageGenerationException e) {
             log.warn("이미지 생성 실패 jobId={} errorCode={} ({})", jobId, e.errorCode(), e.getMessage());
             fail(jobId, e.errorCode());
@@ -76,21 +85,45 @@ public class ImageGenerationWorker implements ApplicationRunner {
         return prompts.build(tags, input.getFreeText());
     }
 
-    /** 결과 디자인을 만들고 작업을 성공으로 바꾸는 일을 한 번에 한다. 그 사이 작업이 지워졌으면 아무것도 남기지 않는다. */
-    private void succeed(Long jobId, String imageKey) {
+    /**
+     * 결과 디자인을 만들고 작업을 성공으로 바꾸는 일을 한 번에 한다.
+     * 그 사이 작업이 지워졌거나 이미 실패로 끝났으면 아무것도 남기지 않고 false를 돌려준다.
+     */
+    private boolean succeed(Long jobId, String imageKey) {
         var job = jobs.findById(jobId).orElse(null);
-        var input = job == null ? null : designs.findById(job.getInputDesignId()).orElse(null);
+        if (job == null || job.getStatus() != JobStatus.RUNNING) {
+            return false;
+        }
+        var input = designs.findById(job.getInputDesignId()).orElse(null);
         if (input == null) {
-            return;
+            return false;
         }
         var result = designs.save(DressDesign.generated(job.getUserId(), input.getUsage(), imageKey));
         job.succeed(result.getId());
+        return true;
     }
 
+    /**
+     * 실패를 기록한다. DB가 잠깐 끊겨 기록하지 못하면 몇 번 다시 시도한다.
+     * 끝내 기록하지 못한 작업은 조회할 때 오래 멈춘 작업으로 보고 실패 처리한다 (ImageGenerationService).
+     */
     void fail(Long jobId, String errorCode) {
-        transaction.executeWithoutResult(status -> jobs.findById(jobId)
-                .filter(job -> !job.isFinished())
-                .ifPresent(job -> job.fail(errorCode)));
+        for (int attempt = 1; attempt <= FAIL_ATTEMPTS; attempt++) {
+            try {
+                transaction.executeWithoutResult(status -> jobs.findById(jobId)
+                        .filter(job -> !job.isFinished())
+                        .ifPresent(job -> job.fail(errorCode)));
+                return;
+            } catch (RuntimeException e) {
+                log.error("실패 기록을 남기지 못했습니다 jobId={} attempt={}/{}", jobId, attempt, FAIL_ATTEMPTS, e);
+                try {
+                    Thread.sleep(500L * attempt);
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    return;
+                }
+            }
+        }
     }
 
     /** 서버가 꺼지면서 끝나지 못한 작업은 실패로 바꿔 화면이 다시 시도할 수 있게 한다. */
