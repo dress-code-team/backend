@@ -1,0 +1,140 @@
+package team.dresscode.domain.design.service;
+
+import java.util.List;
+import java.util.Objects;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.boot.ApplicationArguments;
+import org.springframework.boot.ApplicationRunner;
+import org.springframework.stereotype.Component;
+import org.springframework.transaction.support.TransactionTemplate;
+import team.dresscode.common.storage.ImageStorage;
+import team.dresscode.domain.design.repository.DressDesign;
+import team.dresscode.domain.design.repository.DressDesignRepository;
+import team.dresscode.domain.design.repository.ImageGenerationJobRepository;
+import team.dresscode.domain.design.repository.JobStatus;
+
+/**
+ * 접수된 작업을 뒤에서 처리한다.
+ * 이미지 생성은 오래 걸리므로 그동안 DB 트랜잭션을 잡지 않는다.
+ */
+@Component
+public class ImageGenerationWorker implements ApplicationRunner {
+    private static final Logger log = LoggerFactory.getLogger(ImageGenerationWorker.class);
+    private static final String FOLDER = "designs";
+    private static final int FAIL_ATTEMPTS = 3;
+
+    private final ImageGenerationJobRepository jobs;
+    private final DressDesignRepository designs;
+    private final StyleTagReader styleTags;
+    private final DressPromptBuilder prompts;
+    private final ImageGenerator generator;
+    private final ImageStorage storage;
+    private final TransactionTemplate transaction;
+
+    ImageGenerationWorker(ImageGenerationJobRepository jobs, DressDesignRepository designs, StyleTagReader styleTags,
+            DressPromptBuilder prompts, ImageGenerator generator, ImageStorage storage, TransactionTemplate transaction) {
+        this.jobs = jobs;
+        this.designs = designs;
+        this.styleTags = styleTags;
+        this.prompts = prompts;
+        this.generator = generator;
+        this.storage = storage;
+        this.transaction = transaction;
+    }
+
+    public void process(Long jobId) {
+        try {
+            var prompt = transaction.execute(status -> start(jobId));
+            if (prompt == null) {
+                return;
+            }
+            var image = generator.generate(prompt);
+            var imageKey = storage.save(FOLDER, image.extension(), image.content());
+            var recorded = false;
+            try {
+                recorded = Boolean.TRUE.equals(transaction.execute(status -> succeed(jobId, imageKey)));
+            } finally {
+                // 결과를 남기지 못했으면 아무도 가리키지 않는 파일이 되므로 지운다.
+                if (!recorded) {
+                    storage.delete(imageKey);
+                }
+            }
+        } catch (ImageGenerationException e) {
+            log.warn("이미지 생성 실패 jobId={} errorCode={} ({})", jobId, e.errorCode(), e.getMessage());
+            fail(jobId, e.errorCode());
+        } catch (RuntimeException e) {
+            log.error("이미지 생성 처리 중 오류 jobId={}", jobId, e);
+            fail(jobId, ImageGenerationException.GENERATION_FAILED);
+        }
+    }
+
+    /** 대기 중인 작업만 시작한다. 시작했으면 프롬프트를, 아니면 null을 돌려준다. */
+    private String start(Long jobId) {
+        var job = jobs.findById(jobId).orElse(null);
+        if (job == null || job.getStatus() != JobStatus.PENDING) {
+            return null;
+        }
+        var input = designs.findById(job.getInputDesignId()).orElseThrow();
+        List<StyleTag> tags = input.getTagIdsByCategory().values().stream()
+                .map(tagId -> styleTags.findById(tagId).orElse(null))
+                .filter(Objects::nonNull)
+                .toList();
+        job.start();
+        return prompts.build(tags, input.getFreeText());
+    }
+
+    /**
+     * 결과 디자인을 만들고 작업을 성공으로 바꾸는 일을 한 번에 한다.
+     * 그 사이 작업이 지워졌거나 이미 실패로 끝났으면 아무것도 남기지 않고 false를 돌려준다.
+     */
+    private boolean succeed(Long jobId, String imageKey) {
+        var job = jobs.findById(jobId).orElse(null);
+        if (job == null || job.getStatus() != JobStatus.RUNNING) {
+            return false;
+        }
+        var input = designs.findById(job.getInputDesignId()).orElse(null);
+        if (input == null) {
+            return false;
+        }
+        var result = designs.save(DressDesign.generated(job.getUserId(), input.getUsage(), imageKey));
+        job.succeed(result.getId());
+        return true;
+    }
+
+    /**
+     * 실패를 기록한다. DB가 잠깐 끊겨 기록하지 못하면 몇 번 다시 시도한다.
+     * 끝내 기록하지 못한 작업은 조회할 때 오래 멈춘 작업으로 보고 실패 처리한다 (ImageGenerationService).
+     */
+    void fail(Long jobId, String errorCode) {
+        for (int attempt = 1; attempt <= FAIL_ATTEMPTS; attempt++) {
+            try {
+                transaction.executeWithoutResult(status -> jobs.findById(jobId)
+                        .filter(job -> !job.isFinished())
+                        .ifPresent(job -> job.fail(errorCode)));
+                return;
+            } catch (RuntimeException e) {
+                log.error("실패 기록을 남기지 못했습니다 jobId={} attempt={}/{}", jobId, attempt, FAIL_ATTEMPTS, e);
+                try {
+                    Thread.sleep(500L * attempt);
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    return;
+                }
+            }
+        }
+    }
+
+    /**
+     * 서버가 꺼지면서 끝나지 못한 작업은 실패로 바꿔 화면이 바로 다시 시도할 수 있게 한다.
+     * API 서버가 한 대라는 전제다. 같은 DB에 서버를 두 대 이상 붙이면 다른 서버가 처리 중인 작업까지
+     * 실패로 바뀌므로, 서버를 늘리기 전에 작업마다 처리 중인 서버를 기록해 자기 작업만 정리하도록 바꿔야 한다.
+     */
+    @Override
+    public void run(ApplicationArguments args) {
+        transaction.executeWithoutResult(status -> jobs
+                .findByStatusIn(List.of(JobStatus.PENDING, JobStatus.RUNNING))
+                .forEach(job -> job.fail(ImageGenerationException.INTERRUPTED)));
+    }
+}
