@@ -181,11 +181,30 @@ def preview():
 def main():
     pr = gh(PR)
     sha = validate(pr)
+    if os.environ.get("EVIDENCE_ONLY") == "1" and sha != "e5fd8f695d30e379240cac134551106fddd1005a":
+        return
     runs = gh(f"/commits/{sha}/check-runs?filter=all&per_page=100")["check_runs"]
     prior = [r for r in runs if r["name"] == "B1 pilot #33" and r["app"]["slug"] == "github-actions"]
     if prior:
         last = max(prior, key=lambda r: r["id"])
         if last["conclusion"] == "action_required":
+            # Keep the original pilot findings for evaluation, with a pinned evidence correction.
+            if last["id"] == 151012951881 and sha == "e5fd8f695d30e379240cac134551106fddd1005a":
+                summary = last["output"]["summary"]
+                if not summary.startswith("### 원문 대조"):
+                    base = f"https://github.com/{REPO}/blob/{sha}/src/main/java/team/dresscode/domain/design/service/"
+                    note = ("### 원문 대조 · 중 1건 합의 필요, 오탐 1건 제외\n\n"
+                            f"- [Service 146–150행]({base}ImageGenerationService.java#L146-L150) "
+                            "get()은 @Transactional로 선언되어 있습니다. 아래 첫 번째 지적의 readOnly 전제는 오탐입니다.\n"
+                            f"- [Worker 130–134행]({base}ImageGenerationWorker.java#L130-L134) "
+                            "기동 시 모든 PENDING/RUNNING 작업을 실패 처리합니다. 같은 DB에 여러 인스턴스가 "
+                            "동시에 연결되는지 확인하고 단일 인스턴스 전제 또는 개선 계획에 합의해주세요.\n\n"
+                            "Approve 본문에 B1-33 합의 뒤 사유를 남기고 시범 Actions를 재실행하면 합의를 확인합니다.\n\n"
+                            "### 최초 AI 판정 원문\n\n")
+                    gh("/check-runs/" + str(last["id"]), dict(status="completed", conclusion="action_required",
+                       output=dict(title="원문 대조 · 중 1건 합의 필요", summary=note + summary)), "PATCH")
+                    print("Evidence correction applied. No API charge.")
+                    return
             reviews = gh(PR + "/reviews?per_page=100")
             if agreed([r for r in reviews if r["submitted_at"] > last["completed_at"]], pr["user"]["login"], sha):
                 gh("/check-runs/" + str(last["id"]), dict(status="completed", conclusion="success",
@@ -195,6 +214,8 @@ def main():
         if last["conclusion"] in ("failure", "success"):
             print("Already reviewed this SHA. No API charge.")
             return
+    if os.environ.get("EVIDENCE_ONLY") == "1":
+        return
     if len(prior) >= 3:
         raise RuntimeError("Pilot retry limit reached")
     check = gh("/check-runs", dict(name="B1 pilot #33", head_sha=sha, status="in_progress"))

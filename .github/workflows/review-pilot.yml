@@ -44,5 +44,6 @@ jobs:
       - name: Review PR 33 without running its code
         env:
           GH_TOKEN: ${{ github.token }}
-          REVIEW_KEY: ${{ secrets.DRESSCODE_PR_REVIEW_KEY }}
+          EVIDENCE_ONLY: ${{ startsWith(github.event.head_commit.message, 'review-note:') && '1' || '0' }}
+          REVIEW_KEY: ${{ !startsWith(github.event.head_commit.message, 'review-note:') && secrets.DRESSCODE_PR_REVIEW_KEY || '' }}
         run: python -I .github/review/pilot.py
