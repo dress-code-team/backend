@@ -6,8 +6,8 @@ import java.util.stream.Collectors;
 
 import org.springframework.stereotype.Service;
 
-import team.dresscode.common.ApiException;
-import team.dresscode.common.ErrorCode;
+import team.dresscode.common.response.ApiException;
+import team.dresscode.common.response.ErrorCode;
 import team.dresscode.domain.catalog.repository.StyleTagRepository;
 
 @Service
