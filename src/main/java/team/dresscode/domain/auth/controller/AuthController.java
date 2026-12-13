@@ -10,9 +10,9 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
-import team.dresscode.common.ApiException;
-import team.dresscode.common.ApiResponse;
-import team.dresscode.common.ErrorCode;
+import team.dresscode.common.response.ApiException;
+import team.dresscode.common.response.ApiResponse;
+import team.dresscode.common.response.ErrorCode;
 import team.dresscode.domain.auth.controller.dto.GoogleLoginRequest;
 import team.dresscode.domain.auth.controller.dto.LoginResponse;
 import team.dresscode.domain.auth.controller.dto.RefreshRequest;

@@ -4,7 +4,7 @@ import org.springframework.context.annotation.Profile;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RestController;
 
-import team.dresscode.common.ApiResponse;
+import team.dresscode.common.response.ApiResponse;
 import team.dresscode.domain.auth.controller.dto.DevTokenResponse;
 import team.dresscode.domain.auth.service.DevTokenService;
 
