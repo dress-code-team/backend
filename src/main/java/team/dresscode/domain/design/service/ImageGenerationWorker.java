@@ -126,7 +126,11 @@ public class ImageGenerationWorker implements ApplicationRunner {
         }
     }
 
-    /** 서버가 꺼지면서 끝나지 못한 작업은 실패로 바꿔 화면이 다시 시도할 수 있게 한다. */
+    /**
+     * 서버가 꺼지면서 끝나지 못한 작업은 실패로 바꿔 화면이 바로 다시 시도할 수 있게 한다.
+     * API 서버가 한 대라는 전제다. 같은 DB에 서버를 두 대 이상 붙이면 다른 서버가 처리 중인 작업까지
+     * 실패로 바뀌므로, 서버를 늘리기 전에 작업마다 처리 중인 서버를 기록해 자기 작업만 정리하도록 바꿔야 한다.
+     */
     @Override
     public void run(ApplicationArguments args) {
         transaction.executeWithoutResult(status -> jobs
