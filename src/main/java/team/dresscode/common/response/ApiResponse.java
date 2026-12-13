@@ -6,6 +6,10 @@ public record ApiResponse<T>(boolean success, String code, String message, T dat
         return new ApiResponse<>(true, "COMMON200", "요청에 성공했습니다.", data);
     }
 
+    public static <T> ApiResponse<T> ok(String message, T data) {
+        return new ApiResponse<>(true, "COMMON200", message, data);
+    }
+
     public static <T> ApiResponse<T> created(T data) {
         return new ApiResponse<>(true, "COMMON201", "생성에 성공했습니다.", data);
     }

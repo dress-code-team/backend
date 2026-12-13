@@ -5,6 +5,7 @@ import java.security.Principal;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.media.Content;
 import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import io.swagger.v3.oas.annotations.responses.ApiResponses;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
@@ -16,6 +17,7 @@ import team.dresscode.domain.tour.controller.dto.FittingCreated;
 import team.dresscode.domain.tour.service.FittingService;
 
 @RestController
+@SecurityRequirement(name = "bearer")
 public class FittingController {
     private final FittingService service;
 

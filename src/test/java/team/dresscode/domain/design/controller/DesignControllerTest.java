@@ -12,8 +12,12 @@ import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.context.WebApplicationContext;
+import team.dresscode.domain.auth.service.AccessTokenService;
+
+import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -24,15 +28,29 @@ class DesignControllerTest {
     @Autowired WebApplicationContext context;
     @Autowired JdbcTemplate db;
     @Autowired EntityManager entityManager;
+    @Autowired AccessTokenService accessTokens;
     MockMvc mvc;
+    long userId;
 
     @BeforeEach
     void setUp() {
-        mvc = MockMvcBuilders.webAppContextSetup(context).build();
+        mvc = MockMvcBuilders.webAppContextSetup(context).apply(springSecurity()).build();
+        userId = createUser();
+    }
+
+    private long createUser() {
+        var subject = UUID.randomUUID().toString();
+        db.update("INSERT INTO users (auth_subject, nickname) VALUES (?, '테스트')", subject);
+        return db.queryForObject("SELECT user_id FROM users WHERE auth_subject = ?", Long.class, subject);
     }
 
     private ResultActions create(String body) throws Exception {
-        return mvc.perform(post("/designs").contentType(MediaType.APPLICATION_JSON).content(body));
+        return create(userId, body);
+    }
+
+    private ResultActions create(long user, String body) throws Exception {
+        return mvc.perform(post("/designs").header("Authorization", "Bearer " + accessTokens.issue(user, null))
+                .contentType(MediaType.APPLICATION_JSON).content(body));
     }
 
     private int designCount() {
@@ -61,13 +79,36 @@ class DesignControllerTest {
         entityManager.flush();
         var saved = db.queryForMap(
                 "SELECT user_id, kind, usage_type, free_text FROM dress_designs ORDER BY design_id DESC LIMIT 1");
-        assertThat(saved.get("user_id")).isEqualTo(1L);
+        assertThat(saved.get("user_id")).isEqualTo(userId);
         assertThat(saved.get("kind")).isEqualTo("BUILDER_INPUT");
         assertThat(saved.get("usage_type")).isEqualTo("BASE");
         assertThat(db.queryForList("""
                 SELECT CONCAT(category_code, ':', tag_id) FROM design_tags
                 WHERE design_id = (SELECT MAX(design_id) FROM dress_designs) ORDER BY tag_id
                 """, String.class)).containsExactly("SILHOUETTE:11", "MATERIAL:23");
+    }
+
+    @Test
+    void savesEachDesignUnderTheTokenUser() throws Exception {
+        long other = createUser();
+        for (long user : new long[] {userId, other}) {
+            create(user, """
+                    {"usage": "BASE", "freeText": "회원 %d"}
+                    """.formatted(user)).andExpect(status().isCreated());
+        }
+        entityManager.flush();
+        for (long user : new long[] {userId, other}) {
+            assertThat(db.queryForList("SELECT free_text FROM dress_designs WHERE user_id = ?", String.class, user))
+                    .containsExactly("회원 " + user);
+        }
+    }
+
+    @Test
+    void rejectsRequestWithoutToken() throws Exception {
+        mvc.perform(post("/designs").contentType(MediaType.APPLICATION_JSON)
+                .content("{\"usage\": \"BASE\", \"freeText\": \"진주\"}"))
+            .andExpect(status().isUnauthorized())
+            .andExpect(jsonPath("$.code").value("AUTH401"));
     }
 
     @Test

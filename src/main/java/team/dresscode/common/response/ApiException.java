@@ -13,6 +13,10 @@ public class ApiException extends RuntimeException {
         this.code = code;
     }
 
+    public ApiException(ErrorCode error) {
+        this(error.status(), error.name(), error.message());
+    }
+
     public static ApiException badRequest(String message) {
         return new ApiException(HttpStatus.BAD_REQUEST, "COMMON400", message);
     }

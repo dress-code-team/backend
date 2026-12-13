@@ -3,6 +3,7 @@ package team.dresscode.domain.design.controller;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.media.Content;
 import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -18,6 +19,7 @@ import team.dresscode.domain.design.service.DesignService;
 
 @RestController
 @RequestMapping("/designs")
+@SecurityRequirement(name = "bearer")
 public class DesignController {
     private final DesignService designService;
     private final CurrentUserProvider currentUser;

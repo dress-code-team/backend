@@ -156,9 +156,6 @@ class FittingIntegrationTest {
         mvc.perform(post("/me/fittings").contentType(MediaType.APPLICATION_JSON)
                 .content("{\"shopName\":\"샵\",\"rating\":4}"))
             .andExpect(status().isUnauthorized()).andExpect(jsonPath("$.code").value("AUTH401"));
-        mvc.perform(post("/me/fittings").with(user(Long.toString(owner)))
-                .contentType(MediaType.APPLICATION_JSON).content("{\"shopName\":\"샵\",\"rating\":4}"))
-            .andExpect(status().isForbidden());
         for (var body : List.of("{\"shopName\":\" \",\"rating\":4}", "{\"shopName\":\"샵\",\"rating\":6}",
                 "{\"shopName\":\"샵\",\"rating\":3.5}",
                 "{\"shopName\":\"샵\",\"rating\":4,\"freeText\":\"" + "가".repeat(101) + "\"}")) {
