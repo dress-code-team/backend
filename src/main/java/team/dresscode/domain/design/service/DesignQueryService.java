@@ -52,7 +52,7 @@ public class DesignQueryService {
         return detail(design, input.orElse(null));
     }
 
-    /** 생성이 끝난 내 이미지를 최근 순으로. usage가 null이면 전체다. */
+    /** 성공한 작업으로 만든 내 이미지를 최근에 끝난 작업부터. usage가 null이면 전체다. */
     @Transactional(readOnly = true)
     public DesignPage findGenerated(Long userId, DesignUsage usage, int page, int size) {
         if (page < 0) {
@@ -72,7 +72,10 @@ public class DesignQueryService {
                 : designs.findAllWithTags(inputIdByGeneratedId.values()).stream()
                         .collect(Collectors.toMap(DressDesign::getId, Function.identity()));
         var content = found.getContent().stream()
-                .map(design -> detail(design, inputs.get(inputIdByGeneratedId.get(design.getId()))))
+                .map(design -> {
+                    var inputId = inputIdByGeneratedId.get(design.getId());
+                    return detail(design, inputId == null ? null : inputs.get(inputId));
+                })
                 .toList();
         return new DesignPage(content, page, size, found.getTotalElements(), found.getTotalPages());
     }

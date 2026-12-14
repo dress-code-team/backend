@@ -13,7 +13,9 @@ import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.context.WebApplicationContext;
 import team.dresscode.domain.auth.service.AccessTokenService;
+import team.dresscode.domain.design.service.LatestBaseDesign;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.contains;
 import static org.hamcrest.Matchers.hasSize;
 import static org.hamcrest.Matchers.nullValue;
@@ -28,6 +30,7 @@ class DesignQueryControllerTest {
     @Autowired WebApplicationContext context;
     @Autowired JdbcTemplate db;
     @Autowired AccessTokenService accessTokens;
+    @Autowired LatestBaseDesign latestBase;
     MockMvc mvc;
     long user;
     long otherUser;
@@ -65,6 +68,11 @@ class DesignQueryControllerTest {
 
     /** 빌더 입력(A라인, 레이스, 기타 글)으로 만든 이미지 한 장. 결과 디자인 ID를 돌려준다. */
     private long generated(long owner, String usage, String createdAt) {
+        return generated(owner, usage, createdAt, createdAt);
+    }
+
+    /** 이미지가 만들어진 시각(createdAt)과 작업이 끝난 시각(finishedAt)을 따로 정한다. */
+    private long generated(long owner, String usage, String createdAt, String finishedAt) {
         long input = design(owner, "BUILDER_INPUT", usage, null, "진주 단추", createdAt);
         tag(input, "MATERIAL", 23);
         tag(input, "SILHOUETTE", 11);
@@ -72,8 +80,8 @@ class DesignQueryControllerTest {
         db.update("""
                 INSERT INTO image_generation_jobs
                     (user_id, input_design_id, result_design_id, request_key, status, finished_at)
-                VALUES (?, ?, ?, ?, 'SUCCEEDED', NOW(6))
-                """, owner, input, result, UUID.randomUUID().toString());
+                VALUES (?, ?, ?, ?, 'SUCCEEDED', CONVERT_TZ(?, '+09:00', @@session.time_zone))
+                """, owner, input, result, UUID.randomUUID().toString(), "2026-12-10 " + finishedAt + ":00");
         return result;
     }
 
@@ -183,6 +191,51 @@ class DesignQueryControllerTest {
 
         getAs(user, "/me/designs")
                 .andExpect(jsonPath("$.data.content[*].designId").value(contains((int) second, (int) first)));
+    }
+
+    @Test
+    void homeCardAndFittingMatchUseTheSameBaseDesign() throws Exception {
+        // 먼저 만들어진 이미지의 작업이 더 늦게 끝난 경우. 기본 시안은 나중에 끝난 작업의 것이다.
+        long finishedLater = generated(user, "BASE", "10:00", "10:05");
+        long finishedEarlier = generated(user, "BASE", "10:01", "10:02");
+        db.update("UPDATE design_tags SET tag_id = 13 WHERE design_id = ? AND category_code = 'SILHOUETTE'",
+                inputOf(finishedLater));
+
+        getAs(user, "/me/designs?usage=BASE&size=1")
+                .andExpect(jsonPath("$.data.content[0].designId").value(finishedLater))
+                .andExpect(jsonPath("$.data.content[0].tags[*].label").value(contains("머메이드", "레이스")));
+        getAs(user, "/me/designs?usage=BASE")
+                .andExpect(jsonPath("$.data.content[*].designId").value(contains(
+                        (int) finishedLater, (int) finishedEarlier)));
+        // 피팅 일치율이 쓰는 기본 시안 태그도 같은 이미지의 것이다.
+        assertThat(latestBase.forUser(user)).containsEntry("SILHOUETTE", 13L);
+    }
+
+    @Test
+    void leavesOutImagesWithoutSucceededJob() throws Exception {
+        long linked = generated(user, "BASE", "10:00");
+        // 작업과 연결이 끊긴 이미지와, 아직 끝나지 않은 작업.
+        long orphan = design(user, "GENERATED", "BASE", "designs/orphan.webp", null, "11:00");
+        long pendingInput = design(user, "BUILDER_INPUT", "BASE", null, null, "12:00");
+        db.update("""
+                INSERT INTO image_generation_jobs (user_id, input_design_id, request_key, status)
+                VALUES (?, ?, 'pending', 'RUNNING')
+                """, user, pendingInput);
+
+        getAs(user, "/me/designs")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.content[*].designId").value(contains((int) linked)))
+                .andExpect(jsonPath("$.data.totalElements").value(1));
+        // 연결이 끊긴 이미지만 있어도 오류 없이 빈 목록이다.
+        db.update("DELETE FROM dress_designs WHERE design_id = ?", linked);
+        getAs(user, "/me/designs")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.content", hasSize(0)));
+        // 상세는 볼 수 있고 태그가 없다.
+        getAs(user, "/designs/" + orphan)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.inputDesignId").value(nullValue()))
+                .andExpect(jsonPath("$.data.tags", hasSize(0)));
     }
 
     @Test

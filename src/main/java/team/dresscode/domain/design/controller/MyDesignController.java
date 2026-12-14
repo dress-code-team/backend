@@ -29,7 +29,7 @@ public class MyDesignController {
 
     /** 홈의 기본 시안 카드는 usage=BASE, size=1로 가장 최근 것을 읽는다. */
     @GetMapping
-    @Operation(summary = "내 디자인 목록", description = "생성이 끝난 내 이미지를 최근 순으로 조회한다. 없으면 content가 빈 배열이다.")
+    @Operation(summary = "내 디자인 목록", description = "성공한 작업으로 만든 내 이미지를 최근에 끝난 것부터 조회한다. 없으면 content가 빈 배열이다.")
     @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "200", description = "COMMON200",
             useReturnTypeSchema = true)
     @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "400",

@@ -17,13 +17,26 @@ public interface DressDesignRepository extends JpaRepository<DressDesign, Long> 
     @Query("SELECT design FROM DressDesign design WHERE design.id = :id")
     Optional<DressDesign> findByIdForUpdate(Long id);
 
-    /** 내가 만든 이미지를 최근 순으로. 만든 시각이 같으면 나중에 만든 것이 앞에 온다. usage가 null이면 전체다. */
-    @Query("""
-            SELECT design FROM DressDesign design
-            WHERE design.ownerUserId = :userId
+    /**
+     * 성공한 작업으로 만든 내 이미지를 최근에 끝난 작업부터. usage가 null이면 전체다.
+     * 기본 시안을 고르는 {@link ImageGenerationJobRepository#findLatestSucceeded}와 순서 기준이 같아야
+     * 홈 카드와 피팅 일치율이 같은 시안을 쓴다.
+     */
+    @Query(value = """
+            SELECT design FROM DressDesign design, ImageGenerationJob job
+            WHERE job.resultDesignId = design.id
+              AND job.status = team.dresscode.domain.design.repository.JobStatus.SUCCEEDED
+              AND design.ownerUserId = :userId
               AND design.kind = team.dresscode.domain.design.repository.DesignKind.GENERATED
               AND (:usage IS NULL OR design.usage = :usage)
-            ORDER BY design.createdAt DESC, design.id DESC
+            ORDER BY job.finishedAt DESC, job.id DESC
+            """, countQuery = """
+            SELECT COUNT(design) FROM DressDesign design, ImageGenerationJob job
+            WHERE job.resultDesignId = design.id
+              AND job.status = team.dresscode.domain.design.repository.JobStatus.SUCCEEDED
+              AND design.ownerUserId = :userId
+              AND design.kind = team.dresscode.domain.design.repository.DesignKind.GENERATED
+              AND (:usage IS NULL OR design.usage = :usage)
             """)
     Page<DressDesign> findGenerated(Long userId, DesignUsage usage, Pageable pageable);
 
