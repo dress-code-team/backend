@@ -33,6 +33,7 @@ jobs:
       DB_PASSWORD: ci-user-only
     steps:
       - uses: actions/checkout@v4
+      - run: python -IB -m unittest discover -s .github/review
       - uses: actions/setup-java@v4
         with:
           distribution: temurin

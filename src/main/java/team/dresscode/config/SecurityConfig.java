@@ -19,6 +19,8 @@ class SecurityConfig {
         return http.authorizeHttpRequests(requests -> {
                 requests.requestMatchers("/actuator/health").permitAll();
                 requests.requestMatchers(HttpMethod.POST, "/auth/google", "/auth/refresh").permitAll();
+                // 생성된 드레스 이미지. 파일 이름을 추측할 수 없게 만들어 주소를 아는 화면만 읽는다.
+                requests.requestMatchers(HttpMethod.GET, "/files/designs/**").permitAll();
                 if (environment.matchesProfiles("local")) {
                     requests.requestMatchers(HttpMethod.GET, "/swagger-ui.html", "/swagger-ui/**",
                             "/v3/api-docs", "/v3/api-docs/swagger-config").permitAll();
