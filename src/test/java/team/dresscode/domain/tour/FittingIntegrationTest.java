@@ -20,9 +20,9 @@ import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.context.WebApplicationContext;
 import team.dresscode.common.storage.ImageStorage;
-import tools.jackson.databind.ObjectMapper;
 import team.dresscode.domain.tour.repository.FittingCleanupRepository;
 import team.dresscode.domain.tour.service.FittingFileCleanup;
+import tools.jackson.databind.ObjectMapper;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.*;
@@ -471,17 +471,36 @@ class FittingIntegrationTest {
         assertThat(db.queryForList("SELECT * FROM image_generation_jobs WHERE result_design_id=?", ref)).isEmpty();
         assertThat(db.queryForList("SELECT design_id FROM dress_designs WHERE user_id=?", Long.class, owner))
                 .containsExactlyInAnyOrder(input, base);
-        var storage = mock(team.dresscode.common.storage.ImageStorage.class);
-        when(storage.tryDelete(key)).thenReturn(false, true);
+        var failingStorage = mock(ImageStorage.class);
+        when(failingStorage.tryDelete(key)).thenReturn(false, true);
         var tasks = new FittingCleanupRepository(db);
-        var cleanup = new FittingFileCleanup(tasks, storage);
+        var cleanup = new FittingFileCleanup(tasks, failingStorage);
         cleanup.runBatch();
-        verify(storage, never()).tryDelete(shared);
+        verify(failingStorage, never()).tryDelete(shared);
         assertThat(db.update("UPDATE fitting_file_cleanup SET retry_at=NOW(6) WHERE storage_key=?", key)).isOne();
         cleanup.runBatch();
-        verify(storage, times(2)).tryDelete(key);
+        verify(failingStorage, times(2)).tryDelete(key);
         assertThat(db.queryForList("SELECT * FROM fitting_file_cleanup WHERE storage_key=?", key)).isEmpty();
         remove(otherRecord).andExpect(status().isOk()).andExpect(jsonPath("$.data.reanalysisRequired").value(false));
+    }
+
+    @Test
+    void ratingChangeReordersListAndDeletedRecordDisappearsFromDetailAndList() throws Exception {
+        long first = saveRecord("{\"shopName\":\"가\",\"rating\":2}");
+        long second = saveRecord("{\"shopName\":\"나\",\"rating\":4}");
+        var auth = user(Long.toString(owner));
+        mvc.perform(get("/me/fittings").with(auth)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.fittings[0].fittingId").value(second));
+        edit(first, "{\"rating\":5}").andExpect(status().isOk());
+        mvc.perform(get("/me/fittings").with(auth)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.fittings[0].fittingId").value(first));
+        mvc.perform(get("/fittings/" + first).with(auth)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.rank").value(1));
+        remove(first).andExpect(status().isOk());
+        mvc.perform(get("/fittings/" + first).with(auth)).andExpect(status().isNotFound());
+        mvc.perform(get("/me/fittings").with(auth)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.fittings.length()").value(1))
+                .andExpect(jsonPath("$.data.fittings[0].fittingId").value(second));
     }
 
     @Test
