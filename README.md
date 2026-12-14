@@ -36,6 +36,19 @@ macOS·Linux에서는 `cp .env.example .env`, `export SPRING_PROFILES_ACTIVE=loc
 
 `info.version`에는 서버를 시작할 때 지정한 `API_DOCS_REVISION`이 표시됩니다. macOS·Linux에서는 `export API_DOCS_REVISION="$(git describe --always --abbrev=12 --dirty)"`를 실행한 뒤 서버를 시작합니다. 미설정 시 표시는 `working-tree`입니다. 코드를 바꾸면 버전 값을 다시 구해 서버를 재시작합니다. [프론트 연동과 AI 리뷰 절차](context/api/first-integration.md)
 
+**취향 리포트 생성**
+
+로그인 후 본문 없이 `POST /taste-reports`를 호출합니다. 피팅 기록이 없으면 400(`TASTE4002`), 같은 회원의 분석이 진행 중이면 409(`TASTE409`)입니다. 한 벌부터 접수하고 1~2벌이면 화면에서 기록 수와 함께 “기록이 많을수록 정확해져요”를 안내합니다.
+
+```json
+{"success":true,"code":"COMMON202","message":"리포트 생성을 시작했습니다.","data":{"reportId":501,"status":"PENDING"}}
+```
+
+- 피팅 작성·수정 후 화면에서 생성을 요청합니다. 삭제하면 기존 리포트는 유지하고 다음 접수부터 삭제한 기록을 제외합니다. 마지막 한 벌을 삭제하면 새로 요청하지 않습니다.
+- 접수 당시의 별점·태그·평가 글과 선택한 홀의 분위기·규모만 OpenAI에 보냅니다. 홀 이름, 샵 이름, 회원 ID와 사진은 전송 필드에서 제외합니다. 평가 글 자체는 모델에 전달됩니다.
+- `OPENAI_API_KEY`를 이미지 생성과 함께 사용합니다. 기본 모델은 `gpt-4.1-mini`이며 `OPENAI_TASTE_MODEL`로 변경할 수 있습니다. 키 누락, 응답 오류, 원문 검증 실패, 대기열 포화 또는 서버 재시작으로 중단된 작업은 `FAILED`로 종료합니다. 이전 성공본을 유지하며 새 요청으로 재시도합니다.
+- 상태와 결과 조회는 [#19](https://github.com/dress-code-team/backend/issues/19)에서 연동합니다. 통합 테스트는 설정된 테스트 DB와 로컬 모의 AI 서버를 사용합니다.
+
 **GitHub Flow**
 
 이슈에 담당자·선행 작업·완료 기준을 적고 최신 `main`에서 `유형/이슈번호-영문-요약` 브랜치를 만듭니다. 이슈·커밋·PR 제목은 `유형(영역): 한국어 요약`을 사용합니다. 유형은 `feat`, `fix`, `refactor`, `test`, `docs`, `ci`, `chore` 중에서 고르고 영역은 생략할 수 있습니다.
