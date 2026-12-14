@@ -40,6 +40,14 @@ public interface DressDesignRepository extends JpaRepository<DressDesign, Long> 
             """)
     Page<DressDesign> findGenerated(Long userId, DesignUsage usage, Pageable pageable);
 
+    /** 이미지가 있는 기본 이미지(CURATED)를 태그와 함께 모두 읽는다. */
+    @Query("""
+            SELECT DISTINCT design FROM DressDesign design LEFT JOIN FETCH design.tagIdsByCategory
+            WHERE design.kind = team.dresscode.domain.design.repository.DesignKind.CURATED
+              AND design.imageKey IS NOT NULL
+            """)
+    List<DressDesign> findCuratedWithTags();
+
     /** 여러 디자인을 태그와 함께 한 번에 읽는다. */
     @Query("SELECT DISTINCT design FROM DressDesign design LEFT JOIN FETCH design.tagIdsByCategory WHERE design.id IN :ids")
     List<DressDesign> findAllWithTags(Collection<Long> ids);
