@@ -1,25 +1,35 @@
 package team.dresscode.domain.taste.service;
 
+import java.util.Arrays;
+import java.util.Comparator;
+import java.util.List;
+
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import team.dresscode.common.response.ApiException;
 import team.dresscode.common.storage.ImageStorage;
+import team.dresscode.domain.catalog.service.TagCategory;
+import team.dresscode.domain.design.service.StyleTag;
+import team.dresscode.domain.design.service.StyleTagReader;
 import team.dresscode.domain.taste.repository.Preference;
 import team.dresscode.domain.taste.repository.TasteFeedbackRepository;
 import team.dresscode.domain.taste.repository.TasteFeedbackRepository.Feedback;
+import team.dresscode.domain.taste.repository.TasteFeedbackRepository.TagCount;
 
-/** 취향 탐색에서 누른 좋아요, 싫어요를 저장하고 조회한다. */
+/** 취향 탐색에서 누른 좋아요, 싫어요를 저장하고 모은다. */
 @Service
 public class TasteFeedbackService {
     public static final int MAX_PAGE_SIZE = 50;
 
     private final TasteFeedbackRepository feedbacks;
+    private final StyleTagReader styleTags;
     private final ImageStorage storage;
 
-    TasteFeedbackService(TasteFeedbackRepository feedbacks, ImageStorage storage) {
+    TasteFeedbackService(TasteFeedbackRepository feedbacks, StyleTagReader styleTags, ImageStorage storage) {
         this.feedbacks = feedbacks;
+        this.styleTags = styleTags;
         this.storage = storage;
     }
 
@@ -60,6 +70,43 @@ public class TasteFeedbackService {
                 .map(this::result)
                 .toList();
         return new TasteFeedbackResult.Page(content, page, size, total, (int) ((total + size - 1) / size));
+    }
+
+    /**
+     * 분류마다 (좋아요 수 - 싫어요 수)가 1 이상이면서 혼자 가장 높은 태그를 미리 채울 태그로 고른다.
+     * 가장 높은 태그가 둘 이상이거나 모두 0 이하면 고르지 않는다. 저장하지 않고 호출할 때 계산한다.
+     */
+    @Transactional(readOnly = true)
+    public TasteSummary summarize(long userId) {
+        var counts = feedbacks.countByTag(userId);
+        var categories = Arrays.stream(TagCategory.values())
+                .map(category -> category(category.name(), counts))
+                .toList();
+        return new TasteSummary(feedbacks.count(userId, null), categories);
+    }
+
+    private TasteSummary.Category category(String categoryCode, List<TagCount> counts) {
+        var inCategory = counts.stream()
+                .filter(count -> count.categoryCode().equals(categoryCode))
+                .sorted(Comparator.comparingInt(TasteFeedbackService::score).reversed()
+                        .thenComparing(TagCount::likeCount, Comparator.reverseOrder())
+                        .thenComparing(TagCount::tagId))
+                .toList();
+        Long suggested = null;
+        if (!inCategory.isEmpty() && score(inCategory.get(0)) > 0
+                && (inCategory.size() == 1 || score(inCategory.get(1)) < score(inCategory.get(0)))) {
+            suggested = inCategory.get(0).tagId();
+        }
+        var tags = inCategory.stream()
+                .map(count -> new TasteSummary.Tag(count.tagId(),
+                        styleTags.findById(count.tagId()).map(StyleTag::label).orElse(null),
+                        count.likeCount(), count.dislikeCount()))
+                .toList();
+        return new TasteSummary.Category(categoryCode, suggested, tags);
+    }
+
+    private static int score(TagCount count) {
+        return count.likeCount() - count.dislikeCount();
     }
 
     private TasteFeedbackResult result(Feedback feedback) {

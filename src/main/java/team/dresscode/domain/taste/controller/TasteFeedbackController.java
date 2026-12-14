@@ -18,6 +18,7 @@ import team.dresscode.common.auth.CurrentUserProvider;
 import team.dresscode.common.response.ApiResponse;
 import team.dresscode.domain.taste.controller.dto.FeedbackListResponse;
 import team.dresscode.domain.taste.controller.dto.FeedbackResponse;
+import team.dresscode.domain.taste.controller.dto.FeedbackSummaryResponse;
 import team.dresscode.domain.taste.controller.dto.SaveFeedbackRequest;
 import team.dresscode.domain.taste.repository.Preference;
 import team.dresscode.domain.taste.service.TasteFeedbackService;
@@ -73,5 +74,20 @@ public class TasteFeedbackController {
             @Parameter(description = "1~50") @RequestParam(defaultValue = "20") int size) {
         return ApiResponse.ok("요청에 성공했습니다.", FeedbackListResponse.from(
                 service.find(currentUser.currentUserId(), preference, page, size)));
+    }
+
+    /** 내 취향 확인 화면을 열 때 이 결과로 선택지를 미리 채운다. */
+    @GetMapping("/summary")
+    @Operation(summary = "취향 탐색 결과 조회",
+            description = "좋아요, 싫어요를 분류별로 모은다. 분류마다 (좋아요 수 - 싫어요 수)가 1 이상이면서 혼자 가장 높은 태그가 "
+                    + "suggestedTagId이고, 동점이거나 없으면 null이다. 저장하지 않고 호출할 때 계산한다.")
+    @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "200",
+            description = "COMMON200. 평가가 하나도 없으면 feedbackCount가 0이고 모든 분류의 suggestedTagId가 null",
+            useReturnTypeSchema = true)
+    @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "401", description = "AUTH401, AUTH4011, AUTH4012",
+            content = @Content(schema = @Schema(implementation = ApiResponse.class)))
+    public ApiResponse<FeedbackSummaryResponse> summary() {
+        return ApiResponse.ok("요청에 성공했습니다.",
+                FeedbackSummaryResponse.from(service.summarize(currentUser.currentUserId())));
     }
 }
