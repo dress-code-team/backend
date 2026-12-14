@@ -5,6 +5,7 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Instant;
+import java.util.Map;
 import java.util.UUID;
 
 import org.junit.jupiter.api.Test;
@@ -24,6 +25,12 @@ import team.dresscode.domain.auth.service.GoogleCodeExchanger;
 import team.dresscode.domain.auth.service.GoogleUser;
 import team.dresscode.domain.auth.service.InvalidTokenException;
 import team.dresscode.domain.auth.service.GoogleTokenVerifier;
+import team.dresscode.domain.design.repository.DesignUsage;
+import team.dresscode.domain.design.repository.DressDesign;
+import team.dresscode.domain.design.repository.DressDesignRepository;
+import team.dresscode.domain.design.repository.ImageGenerationJob;
+import team.dresscode.domain.design.repository.ImageGenerationJobRepository;
+import team.dresscode.domain.member.repository.UserRepository;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.when;
@@ -35,6 +42,9 @@ class AuthApiTest {
     @MockitoBean GoogleCodeExchanger codes;
     @Autowired AuthService auth;
     @Autowired JwtEncoder encoder;
+    @Autowired UserRepository users;
+    @Autowired DressDesignRepository designs;
+    @Autowired ImageGenerationJobRepository jobs;
     @LocalServerPort int port;
 
     private AuthService.Tokens login() {
@@ -61,6 +71,54 @@ class AuthApiTest {
     private static void assertResponse(HttpResponse<String> response, int status, String code) {
         assertThat(response.statusCode()).isEqualTo(status);
         assertThat(response.body()).contains("\"code\":\"" + code + "\"", "\"success\":" + (status < 400));
+    }
+
+    /** 빌더 입력과 생성 작업을 남긴다. 상태는 PENDING이다. */
+    private ImageGenerationJob job(long userId, DesignUsage usage) {
+        var input = designs.save(DressDesign.builderInput(userId, usage, Map.of(), "레이스"));
+        return jobs.save(new ImageGenerationJob(userId, input.getId(), UUID.randomUUID().toString()));
+    }
+
+    private void succeed(long userId, DesignUsage usage) {
+        var job = job(userId, usage);
+        var result = designs.save(DressDesign.generated(userId, usage, UUID.randomUUID() + ".png"));
+        job.succeed(result.getId());
+        jobs.save(job);
+    }
+
+    private void assertHasBaseDesign(boolean expected) throws Exception {
+        var response = send("POST", "/auth/google", null, "{\"code\":\"code\",\"redirectUri\":\"uri\"}");
+        assertResponse(response, 200, "COMMON200");
+        assertThat(response.body()).contains("\"hasBaseDesign\":" + expected);
+    }
+
+    @Test
+    void hasBaseDesignOnlyAfterTheMembersOwnBaseGenerationSucceeds() throws Exception {
+        var subject = "api-" + UUID.randomUUID();
+        var userId = users.findOrCreate(subject, "다운").id();
+        var other = users.findOrCreate("api-" + UUID.randomUUID(), "남").id();
+        stubGoogle(subject, "다운");
+        succeed(other, DesignUsage.BASE);
+
+        designs.save(DressDesign.builderInput(userId, DesignUsage.BASE, Map.of(), "레이스"));
+        assertHasBaseDesign(false);
+        var waiting = job(userId, DesignUsage.BASE);
+        assertHasBaseDesign(false);
+        waiting.start();
+        waiting = jobs.save(waiting);
+        assertHasBaseDesign(false);
+        waiting.fail("INTERRUPTED");
+        jobs.save(waiting);
+        assertHasBaseDesign(false);
+        succeed(userId, DesignUsage.FITTING);
+        assertHasBaseDesign(false);
+        succeed(userId, DesignUsage.BASE);
+        assertHasBaseDesign(true);
+        // 다시 만들기가 실패해도 직전 성공본이 남는다.
+        var retry = job(userId, DesignUsage.BASE);
+        retry.fail("INTERRUPTED");
+        jobs.save(retry);
+        assertHasBaseDesign(true);
     }
 
     @Test
