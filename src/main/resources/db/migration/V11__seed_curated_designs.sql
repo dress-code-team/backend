@@ -1,6 +1,6 @@
 -- 취향 탐색에 보여 줄 기본 이미지(CURATED) 24장과 분류별 태그.
 -- 파일은 src/main/resources/curated-designs에 있고 /files/designs/curated/** 주소로 내준다.
--- 태그 ID는 임시 태그 목록(TemporaryStyleTagReader)과 같다. 28개 선택지가 고르게 나오도록 조합했다.
+-- 태그 ID는 태그 사전(style_tags)의 28개 선택지다. 선택지가 고르게 나오도록 조합했다.
 INSERT INTO dress_designs (kind, image_key) VALUES
     ('CURATED', 'designs/curated/curated-01.webp'),
     ('CURATED', 'designs/curated/curated-02.webp'),

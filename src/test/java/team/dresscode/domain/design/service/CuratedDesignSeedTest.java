@@ -18,7 +18,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-/** 시드 마이그레이션(V10)이 넣은 기본 이미지를 확인한다. */
+/** 시드 마이그레이션(V11)이 넣은 기본 이미지를 확인한다. */
 @SpringBootTest
 class CuratedDesignSeedTest {
     @Autowired WebApplicationContext context;
