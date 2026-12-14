@@ -12,6 +12,8 @@ import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.context.request.WebRequest;
+import org.springframework.web.multipart.MaxUploadSizeExceededException;
+import org.springframework.web.multipart.MultipartException;
 import org.springframework.web.servlet.mvc.method.annotation.ResponseEntityExceptionHandler;
 
 /**
@@ -35,6 +37,20 @@ class ApiExceptionHandler extends ResponseEntityExceptionHandler {
         }
         log.error("처리하지 못한 예외", exception);
         return ResponseEntity.internalServerError().body(error(HttpStatus.INTERNAL_SERVER_ERROR));
+    }
+
+    /** 읽을 수 없는 multipart 본문. */
+    @ExceptionHandler(MultipartException.class)
+    ResponseEntity<ApiResponse<Void>> handleBrokenUpload(MultipartException exception) {
+        return ResponseEntity.badRequest().body(error(HttpStatus.BAD_REQUEST));
+    }
+
+    /** 업로드 한도는 서버 설정(spring.servlet.multipart)이 먼저 막는다. 지금 업로드는 사진뿐이다. */
+    @Override
+    protected ResponseEntity<Object> handleMaxUploadSizeExceededException(
+            MaxUploadSizeExceededException exception, HttpHeaders headers, HttpStatusCode status, WebRequest request) {
+        var error = ErrorCode.MEDIA4002;
+        return ResponseEntity.status(error.status()).body(ApiResponse.error(error.name(), error.message()));
     }
 
     /** 요청 값 검증 실패는 어떤 값이 잘못됐는지 메시지로 알려준다. */

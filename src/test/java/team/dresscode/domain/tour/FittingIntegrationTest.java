@@ -154,7 +154,9 @@ class FittingIntegrationTest {
             db.update("UPDATE fitting_photos SET storage_key = ? WHERE media_id = ?", key, id);
             var me = user(Long.toString(owner));
             String path = "/files/fittings/" + id;
-            mvc.perform(get(path).with(me)).andExpect(status().isNotFound());
+            // 업로드 직후 미리보기를 위해 연결 전에도 본인은 볼 수 있다.
+            mvc.perform(get(path).with(me)).andExpect(status().isOk()).andExpect(content().bytes(bytes));
+            mvc.perform(get(path).with(user(Long.toString(other)))).andExpect(status().isNotFound());
             var response = create("""
                     {"shopName":"샵","rating":5,"photoMediaIds":[%d,%d]}
                     """.formatted(id, photo(owner))).andExpect(status().isCreated()).andReturn().getResponse();
