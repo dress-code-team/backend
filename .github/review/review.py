@@ -241,39 +241,83 @@ def render(report):
     return "\n\n".join(lines)
 
 
-MAINTAINER = "wjdekdns1028"
-MAINTAINER_ID = 118531320
+MAINTAINERS = {"wjdekdns1028": 118531320, "mins2269": 146416296}
 COMMAND = "/maintainer-approve"
 
 
 def maintainer(user):
-    return (user.get("type") == "User" and user.get("id") == MAINTAINER_ID
-            and user.get("login") == MAINTAINER)
+    login = user.get("login")
+    if user.get("type") != "User" or not login or not user.get("id"):
+        return False
+    if MAINTAINERS.get(login) == user["id"]:
+        return True
+    token = os.getenv("B1_ORG_MEMBERS_TOKEN")
+    if not token:
+        print("::warning::B1_ORG_MEMBERS_TOKEN missing; cannot verify organization owners")
+        return False
+    try:
+        membership = request("https://api.github.com/orgs/dress-code-team/memberships/"
+                             + quote(login, safe=""), token)
+    except urllib.error.HTTPError as exc:
+        if exc.code == 404:
+            return False
+        print(f"::warning::Organization membership lookup failed (HTTP {exc.code})")
+        return False
+    except (OSError, ValueError):
+        print("::warning::Organization membership lookup failed")
+        return False
+    return (membership.get("state") == "active" and membership.get("role") == "admin"
+            and (membership.get("user") or {}).get("id") == user["id"])
+
+
+def history(route):
+    for page in range(1, 11):
+        rows = gh(f"{route}&per_page=100&page={page}")
+        yield from rows
+        if len(rows) < 100:
+            return
+    raise RuntimeError("Approval history exceeds limit")
+
+
+def authorized_comment(event):
+    # Recheck edits/deletions of a previous command so they can revoke approval.
+    comment = event["comment"]
+    user = comment["user"]
+    body = (event.get("changes", {}).get("body", {}).get("from")
+            if event["action"] == "edited" else comment.get("body"))
+    return body == COMMAND and maintainer(user) and can_write(user["login"])
+
+
+def review_order(row):
+    # GitHub timestamps are UTC to the second. Fail closed on simultaneous decisions.
+    return (row["submitted_at"], row["state"] != "APPROVED", row.get("id", 0))
 
 
 def approvals(pr, after):
-    own = maintainer(pr["user"])
-    if own:
-        # A newly published gate binds the timestamp to this PR and this head.
-        route = f"/issues/{NUMBER}/comments?since={quote(after)}"
-    else:
-        route = f"{PR}/reviews?"
-    decision = False
-    for page in range(1, 11):
-        rows = gh(f"{route}&per_page=100&page={page}")
-        for row in rows:
-            if not maintainer(row.get("user") or {}):
-                continue
-            if own:
-                if ((row.get("body") or "").strip() == COMMAND
-                        and row["created_at"] == row["updated_at"] and row["created_at"] > after):
-                    decision = True
-            elif row["state"] in ("APPROVED", "CHANGES_REQUESTED", "DISMISSED"):
-                decision = (row["state"] == "APPROVED" and row["commit_id"] == pr["head"]["sha"]
-                            and row["submitted_at"] > after)
-        if len(rows) < 100:
-            return decision and can_write(MAINTAINER)
-    raise RuntimeError("Approval history exceeds limit")
+    author = pr["user"]
+    # Recheck the commenter's current authority independently of PR authorship.
+    for row in history(f"/issues/{NUMBER}/comments?since={quote(after)}"):
+        user = row.get("user") or {}
+        if (row.get("body") == COMMAND
+                and row["created_at"] == row["updated_at"] and row["created_at"] > after
+                and maintainer(user) and can_write(user["login"])):
+            return True
+
+    # Compare decisions across all pages before checking the selected commit.
+    latest = {}
+    for row in history(f"{PR}/reviews?"):
+        user = row.get("user") or {}
+        if (user.get("id") and user["id"] != author.get("id")
+                and row.get("state") in ("APPROVED", "CHANGES_REQUESTED", "DISMISSED")):
+            previous = latest.get(user["id"])
+            if previous is None or review_order(row) > review_order(previous):
+                latest[user["id"]] = row
+    for row in latest.values():
+        user = row["user"]
+        if (row["state"] == "APPROVED" and row["commit_id"] == pr["head"]["sha"]
+                and row["submitted_at"] > after and maintainer(user) and can_write(user["login"])):
+            return True
+    return False
 
 
 def prefix(sha):
@@ -333,9 +377,13 @@ def run_review(pr, sha):
         summary = f"PR #{NUMBER} · {sha} · context {context['pin']}\n\n" + render(report)
         eligible = conclusion == "success" or title.startswith("중 ·")
         if eligible:
-            instruction = (f"PR 대화 탭에 새 댓글로 `{COMMAND}`만 입력" if maintainer(pr["user"])
-                           else "Files changed에서 Approve")
-            summary += f"\n\n{MAINTAINER}님이 이 결과 게시 후 {instruction}하면 최종 승인됩니다."
+            approvers = ", ".join(MAINTAINERS)
+            if os.getenv("B1_ORG_MEMBERS_TOKEN"):
+                approvers += " 또는 dress-code-team 조직 소유자 한 명"
+            summary += (f"\n\n최종 승인 가능 계정은 {approvers}입니다. 이 결과 게시 후 "
+                        f"PR 작성자와 관계없이 대화 탭에 새 댓글로 `{COMMAND}`만 입력하면 B1이 승인됩니다. "
+                        "다른 사람의 PR은 Files changed에서 Approve로도 승인할 수 있습니다. "
+                        "댓글은 GitHub의 필수 리뷰 수에 포함되지 않습니다.")
             conclusion, title = "action_required", "최종 승인 대기 · " + title
         if validate(gh(PR)) != sha:
             raise ValueError("Stale report")
@@ -362,6 +410,12 @@ def run_review(pr, sha):
 
 
 def main():
+    if os.getenv("GITHUB_EVENT_NAME") == "issue_comment":
+        if os.getenv("B1_MODE") == "review":
+            raise ValueError("Invalid review trigger")
+        if not authorized_comment(json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text(encoding="utf-8"))):
+            print("Skipping unauthorized or unrelated comment")
+            return
     pr = gh(PR)
     if pr["state"] != "open" or pr["draft"] or pr["base"]["ref"] != "main":
         print("Skipping inactive PR")
