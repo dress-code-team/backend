@@ -108,6 +108,8 @@ class Review(unittest.TestCase):
         gh.return_value = [row]
         self.assertTrue(p.approvals(pr, self.when))
         self.assertTrue(gh.call_args.args[0].startswith("/issues/42/comments?"))
+        gh.return_value = [row | dict(updated_at="changed"), row]
+        self.assertTrue(p.approvals(pr, self.when))
         for change in [dict(user=self.owner | {"id": 1}), dict(created_at=self.when, updated_at=self.when),
                        dict(updated_at="changed"), dict(body="> /maintainer-approve")]:
             gh.return_value = [row | change]
