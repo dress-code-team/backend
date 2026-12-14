@@ -18,6 +18,56 @@ class Review(unittest.TestCase):
         number.start()
         self.addCleanup(number.stop)
 
+    @patch.object(p, "ready", return_value=False)
+    @patch.object(p, "runs", return_value=[])
+    @patch.object(p, "run_review")
+    @patch.object(p, "gh")
+    def test_signal_routing(self, gh, run_review, runs, ready):
+        gh.return_value = fixture()
+        with patch.dict(os.environ, GITHUB_EVENT_NAME="workflow_run", B1_MODE="review",
+                        SIGNAL_SHA="old"):
+            p.main()
+            run_review.assert_not_called()
+            os.environ["SIGNAL_SHA"] = "abc"
+            p.main()
+            run_review.assert_called_once_with(fixture(), "abc")
+            os.environ["B1_MODE"] = "approval"
+            p.main()
+            runs.assert_called_once_with("abc")
+            self.assertEqual(run_review.call_count, 1)
+            os.environ["GITHUB_EVENT_NAME"] = "issue_comment"
+            os.environ["B1_MODE"] = "review"
+            with self.assertRaises(ValueError):
+                p.main()
+            os.environ["GITHUB_EVENT_NAME"] = "workflow_dispatch"
+            p.main()
+            self.assertEqual(run_review.call_count, 2)
+
+    @patch.object(p, "runs")
+    @patch.object(p, "run_review")
+    @patch.object(p, "gh")
+    def test_inactive_pr_is_a_noop(self, gh, run_review, runs):
+        for change in (dict(state="closed"), dict(draft=True), dict(base={"ref": "dev"})):
+            gh.return_value = fixture() | change
+            p.main()
+        runs.assert_not_called()
+        run_review.assert_not_called()
+
+    @patch.object(p, "ready", return_value=False)
+    @patch.object(p, "runs", return_value=[])
+    @patch.object(p, "run_review")
+    @patch.object(p, "gh")
+    def test_legacy_run_without_mode(self, gh, run_review, runs, ready):
+        gh.return_value = fixture()
+        with patch.dict(os.environ, GITHUB_EVENT_NAME="workflow_run"):
+            os.environ.pop("B1_MODE", None)
+            p.main()
+            runs.assert_called_once_with("abc")
+            run_review.assert_not_called()
+            os.environ["GITHUB_EVENT_NAME"] = "workflow_dispatch"
+            p.main()
+            run_review.assert_called_once_with(fixture(), "abc")
+
     def test_target(self):
         self.assertEqual(p.validate(fixture()), "abc")
         for wrong in (dict(number=32), dict(draft=True), dict(state="closed")):
