@@ -175,6 +175,20 @@ class MediaApiTest {
     }
 
     @Test
+    void returnedUrlShowsTheOwnPhotoBeforeItIsAttached() throws Exception {
+        var owner = newUser();
+        var url = uploaded(upload(tokens.issue(owner, 1L), "file", PNG)).get("url").asString();
+        var path = URI.create(url).getPath();
+
+        var mine = send("GET", path, tokens.issue(owner, 1L), null, null);
+        assertThat(mine.statusCode()).as(mine.body()).isEqualTo(200);
+        assertThat(mine.headers().firstValue("Content-Type")).contains("image/png");
+        assertThat(mine.headers().firstValue("Cache-Control").orElse("")).contains("no-store");
+        assertError(send("GET", path, tokens.issue(newUser(), 1L), null, null), 404, "TOUR404");
+        assertError(send("GET", path, null, null, null), 401, "AUTH401");
+    }
+
+    @Test
     void apiDocsDescribeTheUpload() throws Exception {
         // 문서 경로는 local 프로필에서만 열려 있어 로그인한 상태로 읽는다.
         var docs = send("GET", "/v3/api-docs", tokens.issue(newUser(), 1L), null, null);
