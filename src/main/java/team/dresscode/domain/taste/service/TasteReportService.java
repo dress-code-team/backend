@@ -16,6 +16,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 import team.dresscode.common.response.ApiException;
 import team.dresscode.domain.taste.repository.TasteReportRepository;
 import team.dresscode.domain.taste.repository.TasteReportRepository.Input;
+import team.dresscode.domain.taste.repository.TasteReportRepository.ReportRow;
 import tools.jackson.databind.ObjectMapper;
 
 @Service
@@ -53,6 +54,26 @@ public class TasteReportService implements ApplicationRunner {
     }
 
     private record Job(long id, Input input) {}
+
+    public enum ReportStatus { PENDING, RUNNING, SUCCEEDED, FAILED }
+
+    public record ReportView(long reportId, ReportStatus status, int recordCount, TasteAnalyzer.Result result) {}
+
+    public ReportView latest(long owner) {
+        return reports.latestSuccess(owner).map(this::toView).orElse(null);
+    }
+
+    public ReportView get(long owner, long id) {
+        return reports.findOwned(owner, id).map(this::toView)
+                .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "TASTE404", "리포트를 찾을 수 없습니다."));
+    }
+
+    private ReportView toView(ReportRow row) {
+        var status = ReportStatus.valueOf(row.status());
+        var result = status == ReportStatus.SUCCEEDED
+                ? json.readValue(row.resultJson(), TasteAnalyzer.Result.class) : null;
+        return new ReportView(row.id(), status, row.count(), result);
+    }
 
     public long request(long owner) {
         Job job = transaction.execute(status -> {
