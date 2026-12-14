@@ -4,6 +4,7 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.util.List;
 import java.util.UUID;
 
 import org.junit.jupiter.api.AfterEach;
@@ -46,7 +47,7 @@ class StyleTagApiTest {
         when(codes.exchange("code", "uri")).thenReturn("id-token");
         when(google.verify("id-token")).thenReturn(new GoogleUser("tags-" + UUID.randomUUID(), "다운"));
         token = auth.loginWithGoogle("code", "uri").tokens().accessToken();
-        // 태그 목록이 확정되기 전이라 테스트에서만 넣는다.
+        // 초기 데이터와 겹치지 않는 ID로 순서와 null 설명을 확인할 태그를 넣는다.
         insert(SECOND, "TEST_B", "테스트 B", null);
         insert(FIRST, "TEST_A", "테스트 A", "설명");
     }
@@ -79,6 +80,10 @@ class StyleTagApiTest {
         return body(path, token, 200).get("data").get("categories");
     }
 
+    private static List<Long> ids(JsonNode tags) {
+        return tags.valueStream().map(tag -> tag.get("tagId").asLong()).toList();
+    }
+
     @Test
     void returnsSixCategoriesWithTagsInIdOrder() throws Exception {
         var categories = categories("/style-tags");
@@ -87,20 +92,21 @@ class StyleTagApiTest {
         assertThat(categories.get(0).get("label").asString()).isEqualTo("전체 스타일");
         assertThat(categories.get(5).get("categoryCode").asString()).isEqualTo("EMBELLISHMENT");
         var tags = categories.get(0).get("tags");
-        assertThat(tags.get(0).get("tagId").asLong()).isEqualTo(FIRST);
-        assertThat(tags.get(0).get("code").asString()).isEqualTo("TEST_A");
-        assertThat(tags.get(0).get("label").asString()).isEqualTo("테스트 A");
-        assertThat(tags.get(0).get("description").asString()).isEqualTo("설명");
-        assertThat(tags.get(1).get("tagId").asLong()).isEqualTo(SECOND);
-        assertThat(tags.get(1).get("description").isNull()).isTrue();
+        var ids = ids(tags);
+        assertThat(ids).isSorted().contains(FIRST, SECOND);
+        var first = tags.get(ids.indexOf(FIRST));
+        assertThat(first.get("code").asString()).isEqualTo("TEST_A");
+        assertThat(first.get("label").asString()).isEqualTo("테스트 A");
+        assertThat(first.get("description").asString()).isEqualTo("설명");
+        assertThat(tags.get(ids.indexOf(SECOND)).get("description").isNull()).isTrue();
     }
 
     @Test
-    void filtersByCategoryAndKeepsAnEmptyCategory() throws Exception {
+    void filtersByCategory() throws Exception {
         var material = categories("/style-tags?categoryCode=MATERIAL");
         assertThat(material.size()).isEqualTo(1);
         assertThat(material.get(0).get("categoryCode").asString()).isEqualTo("MATERIAL");
-        assertThat(material.get(0).get("tags").size()).isZero();
+        assertThat(ids(material.get(0).get("tags"))).contains(21L, 25L).doesNotContain(FIRST, SECOND);
         assertThat(categories("/style-tags?categoryCode=").size()).isEqualTo(6);
     }
 
@@ -122,5 +128,16 @@ class StyleTagApiTest {
         assertThat(responses.get("200").has("content")).isTrue();
         assertThat(responses.has("400")).isTrue();
         assertThat(responses.has("401")).isTrue();
+    }
+
+    @Test
+    void apiDocsKeepStyleTagSchemasApartFromDesignTags() throws Exception {
+        var schemas = body("/v3/api-docs", token, 200).get("components").get("schemas");
+        assertThat(schemas.get("StyleTag").get("properties").propertyNames())
+                .containsExactlyInAnyOrder("tagId", "code", "label", "description");
+        assertThat(schemas.get("StyleTagCategory").get("properties").propertyNames())
+                .containsExactlyInAnyOrder("categoryCode", "label", "description", "tags");
+        assertThat(schemas.get("Tag").get("properties").propertyNames())
+                .containsExactlyInAnyOrder("tagId", "categoryCode", "label");
     }
 }
