@@ -61,6 +61,10 @@ public class DesignQueryService {
         if (size < 1 || size > MAX_PAGE_SIZE) {
             throw ApiException.badRequest("size는 1 이상 " + MAX_PAGE_SIZE + " 이하여야 합니다.");
         }
+        // 건너뛸 개수가 int 범위를 넘으면 조회 자체가 실패한다.
+        if ((long) page * size > Integer.MAX_VALUE) {
+            throw ApiException.badRequest("page가 너무 큽니다.");
+        }
         var found = designs.findGenerated(userId, usage, PageRequest.of(page, size));
         var generatedIds = found.getContent().stream().map(DressDesign::getId).toList();
         // 이미지마다 따로 읽지 않도록 작업과 빌더 입력을 한 번씩만 조회한다.

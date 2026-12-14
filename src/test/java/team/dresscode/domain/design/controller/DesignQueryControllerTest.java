@@ -288,6 +288,15 @@ class DesignQueryControllerTest {
                     .andExpect(jsonPath("$.message").value("size는 1 이상 50 이하여야 합니다."));
         }
         getAs(user, "/me/designs?size=50").andExpect(status().isOk());
+        // 건너뛸 개수가 int 범위 안이면 빈 목록, 넘으면 400이다.
+        getAs(user, "/me/designs?page=42949672&size=50").andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.content", hasSize(0)));
+        for (var query : new String[] {"page=42949673&size=50", "page=100000000&size=50", "page=2147483647&size=50",
+                "page=2147483647&size=2"}) {
+            getAs(user, "/me/designs?" + query).andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.code").value("COMMON400"))
+                    .andExpect(jsonPath("$.message").value("page가 너무 큽니다."));
+        }
         for (var query : new String[] {"usage=WRONG", "page=abc", "size=abc"}) {
             getAs(user, "/me/designs?" + query).andExpect(status().isBadRequest())
                     .andExpect(jsonPath("$.code").value("COMMON400"));

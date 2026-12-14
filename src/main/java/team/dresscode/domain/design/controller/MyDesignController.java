@@ -33,7 +33,7 @@ public class MyDesignController {
     @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "200", description = "COMMON200",
             useReturnTypeSchema = true)
     @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "400",
-            description = "COMMON400: usage가 BASE, FITTING이 아님, page가 0 미만, size가 1~50을 벗어남",
+            description = "COMMON400: usage가 BASE, FITTING이 아님, page가 0 미만이거나 너무 큼, size가 1~50을 벗어남",
             content = @Content(schema = @Schema(implementation = ApiResponse.class)))
     @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "401", description = "AUTH401, AUTH4011, AUTH4012",
             content = @Content(schema = @Schema(implementation = ApiResponse.class)))
