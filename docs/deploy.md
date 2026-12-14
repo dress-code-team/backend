@@ -203,7 +203,7 @@ aws s3 sync dist s3://<버킷> --exclude "assets/*" --cache-control "no-cache"
 ## 자동 배포
 `main`에 병합되면 `.github/workflows/deploy.yml`이 검증, 이미지 빌드, ECR 업로드, 서버 배포, health 확인을 차례로 실행한다. **저장소 변수 `DEPLOY_ENABLED`가 `true`일 때만** 동작한다. 배포로 API가 다시 시작되면 생성 중이던 이미지는 `INTERRUPTED`가 된다.
 
-문서만(`docs/`, `*.md`, `context` 서브모듈 포인터. `src/` 안은 제외) 바뀐 병합은 배포를 건너뛴다. 코드 병합 직후 문서가 병합돼도 코드 배포는 그대로 진행되고, 뒤에 **코드** 변경이 있으면 앞선 실행은 멈추고 새 실행이 함께 배포한다. `Run workflow`는 변경 종류와 관계없이 배포한다.
+문서만(`docs/`, `*.md`, `context` 서브모듈 포인터. `src/` 안은 제외) 바뀐 병합은 배포를 건너뛴다. 코드 병합 직후 문서가 병합돼도 코드 배포는 그대로 진행되고, 뒤에 **코드** 변경이 있으면 앞선 실행은 멈추고 새 실행이 함께 배포한다. `Run workflow`는 변경 종류와 관계없이 배포한다. `Run workflow`는 `main`에서 실행할 때만 배포한다.
 
 GitHub Actions는 OIDC로 AWS 역할을 받고, 서버에는 전용 SSM 문서(`deploy/cd/ssm-document.json`)로만 명령한다. 이 문서는 서버에 설치한 `deploy.sh`에 이미지 digest, 커밋 SHA, 설정 파일 해시만 넘긴다. SSH와 장기 AWS 키는 쓰지 않는다.
 
