@@ -16,6 +16,7 @@ import team.dresscode.domain.design.service.LatestBaseDesignTags;
 import team.dresscode.domain.design.service.StyleTagReader;
 import team.dresscode.domain.tour.controller.dto.CreateFittingRequest;
 import team.dresscode.domain.tour.controller.dto.FittingCreated;
+import team.dresscode.domain.tour.controller.dto.FittingUpdated;
 import team.dresscode.domain.tour.controller.dto.UpdateFittingRequest;
 import team.dresscode.domain.tour.repository.FittingMutationRepository;
 import team.dresscode.domain.tour.repository.FittingRepository;
@@ -63,7 +64,7 @@ public class FittingService {
     }
 
     @Transactional
-    public void update(long owner, long id, UpdateFittingRequest patch) {
+    public FittingUpdated update(long owner, long id, UpdateFittingRequest patch) {
         var current = lockTarget(owner, id);
         if (patch.empty()) {
             throw ApiException.badRequest("수정할 항목을 입력해 주세요.");
@@ -72,7 +73,7 @@ public class FittingService {
         if (replaceDesign && patch.designId != null && !fittings.canAttachDesign(owner, patch.designId)) {
             throw new ApiException(HttpStatus.NOT_FOUND, "DESIGN404", "연결할 참고 이미지를 찾을 수 없습니다.");
         }
-        var tags = resolveTags(patch.tagIds);
+        var tags = patch.tagIds == null ? mutations.tags(id) : resolveTags(patch.tagIds);
         if (patch.photoMediaIds != null) {
             var requested = new HashSet<>(patch.photoMediaIds);
             if (requested.size() != patch.photoMediaIds.size()
@@ -89,17 +90,21 @@ public class FittingService {
         if (replaceDesign && current.designId() != null) {
             mutations.removeDesign(owner, current.designId());
         }
+        var match = FittingMatch.compare(baseTags.forUser(owner), tags);
+        return new FittingUpdated(id, current.number() + "번 드레스",
+                patch.shopName == null ? current.shop() : patch.shopName,
+                patch.rating == null ? current.rating() : patch.rating.intValueExact(),
+                match.percent(), match.matchedCount(), match.comparedCount());
     }
 
     @Transactional
-    public boolean delete(long owner, long id) {
+    public void delete(long owner, long id) {
         var current = lockTarget(owner, id);
         replacePhotos(owner, id, Set.of());
-        boolean remaining = mutations.deleteAndCheckRemaining(owner, id);
+        mutations.delete(owner, id);
         if (current.designId() != null) {
             mutations.removeDesign(owner, current.designId());
         }
-        return remaining;
     }
 
     private FittingMutationRepository.Target lockTarget(long owner, long id) {

@@ -1,6 +1,8 @@
 package team.dresscode.domain.tour.repository;
 
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -15,14 +17,26 @@ public class FittingMutationRepository {
         this.db = db;
     }
 
-    public record Target(Long designId) {}
+    public record Target(Long designId, long number, String shop, int rating) {}
 
     public Optional<Target> lock(long owner, long id) {
-        // 생성과 같은 회원 행을 먼저 잠가 첨부 교체와 마지막 기록 확인을 직렬화한다.
+        // 생성과 같은 회원 행을 먼저 잠가 첨부 교체와 삭제를 직렬화한다.
         return db.query("""
-                SELECT r.reference_design_id FROM users u STRAIGHT_JOIN fitting_records r ON r.user_id = u.user_id
+                SELECT r.reference_design_id, r.dress_no, r.shop_name, r.rating
+                FROM users u STRAIGHT_JOIN fitting_records r ON r.user_id = u.user_id
                 WHERE u.user_id = ? AND r.fitting_id = ? FOR UPDATE
-                """, (rs, n) -> new Target(rs.getObject(1, Long.class)), owner, id).stream().findFirst();
+                """, (rs, n) -> new Target(rs.getObject("reference_design_id", Long.class), rs.getLong("dress_no"),
+                        rs.getString("shop_name"), rs.getInt("rating")), owner, id).stream().findFirst();
+    }
+
+    public Map<String, Long> tags(long id) {
+        return db.query("SELECT category_code, tag_id FROM fitting_tags WHERE fitting_id = ?", rs -> {
+            var tags = new HashMap<String, Long>();
+            while (rs.next()) {
+                tags.put(rs.getString("category_code"), rs.getLong("tag_id"));
+            }
+            return tags;
+        }, id);
     }
 
     public void update(long owner, long id, UpdateFittingRequest patch) {
@@ -74,8 +88,7 @@ public class FittingMutationRepository {
                 """, owner, design);
     }
 
-    public boolean deleteAndCheckRemaining(long owner, long id) {
+    public void delete(long owner, long id) {
         db.update("DELETE FROM fitting_records WHERE user_id = ? AND fitting_id = ?", owner, id);
-        return db.queryForObject("SELECT EXISTS(SELECT 1 FROM fitting_records WHERE user_id = ?)", Boolean.class, owner);
     }
 }

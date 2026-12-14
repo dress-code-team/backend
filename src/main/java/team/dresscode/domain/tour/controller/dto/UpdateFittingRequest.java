@@ -1,5 +1,6 @@
 package team.dresscode.domain.tour.controller.dto;
 
+import java.math.BigDecimal;
 import java.util.List;
 
 import com.fasterxml.jackson.annotation.JsonSetter;
@@ -17,13 +18,15 @@ public class UpdateFittingRequest {
     @JsonSetter(nulls = Nulls.FAIL)
     @Min(value = 1, message = "별점은 1부터 5까지의 정수로 입력해 주세요.")
     @Max(value = 5, message = "별점은 1부터 5까지의 정수로 입력해 주세요.")
-    public Integer rating;
+    @Digits(integer = 1, fraction = 0, message = "별점은 1부터 5까지의 정수로 입력해 주세요.")
+    @Schema(type = "integer", minimum = "1", maximum = "5")
+    public BigDecimal rating;
 
     @JsonSetter(nulls = Nulls.FAIL)
     public List<Long> tagIds;
 
     @JsonSetter(nulls = Nulls.FAIL)
-    public List<@NotNull @Positive Long> photoMediaIds;
+    public List<@NotNull(message = "사진 ID를 입력해 주세요.") @Positive(message = "사진 ID는 양수여야 합니다.") Long> photoMediaIds;
 
     @CodePointLength(max = 100, message = "기타 글은 100자 이내로 입력해 주세요.")
     @Schema(maxLength = 100, types = {"string", "null"})
