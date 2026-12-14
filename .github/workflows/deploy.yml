@@ -7,11 +7,37 @@ on:
 permissions:
   contents: read
 jobs:
-  verify:
+  # 문서만 바뀐 병합은 건너뛴다. paths-ignore로 막으면 앞선 코드 배포가 최신 확인에서 함께 빠질 수 있다.
+  changes:
     if: >-
       vars.DEPLOY_ENABLED == 'true' &&
       github.repository == 'dress-code-team/backend' &&
       github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      deploy: ${{ steps.gate.outputs.deploy }}
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: gate
+        env:
+          BEFORE: ${{ github.event.before }}
+        # 수동 실행은 항상 배포한다.
+        run: |
+          deploy=true
+          if [ "$GITHUB_EVENT_NAME" = push ] &&
+              [ "$(bash deploy/cd/gate.sh docs-only "$BEFORE" "$GITHUB_SHA")" = true ]; then
+            deploy=false
+            echo "::notice::문서만 바뀌어 배포하지 않습니다."
+          fi
+          echo "deploy=$deploy" >> "$GITHUB_OUTPUT"
+
+  verify:
+    needs: changes
+    if: needs.changes.outputs.deploy == 'true'
     uses: ./.github/workflows/ci.yml
 
   deploy:
@@ -45,19 +71,20 @@ jobs:
               exit 1
             fi
           done
-      # 대기하거나 재실행하는 사이 main이 바뀌었으면 과거 버전을 올리지 않는다.
-      - name: main 최신 커밋인지 확인
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          latest=$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)
-          if [ "$latest" != "$GITHUB_SHA" ]; then
-            echo "::error::main은 $latest 입니다. $GITHUB_SHA 은(는) 배포하지 않습니다."
-            exit 1
-          fi
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
+          fetch-depth: 0
           persist-credentials: false
+      # 대기하거나 재실행하는 사이 코드가 더 바뀌었으면 과거 버전을 올리지 않는다.
+      # 문서만 더 병합됐으면 그 병합은 배포를 건너뛰므로 이 커밋을 올려야 한다.
+      - name: 뒤에 코드 변경이 없는지 확인
+        run: |
+          git fetch --quiet origin main
+          latest=$(git rev-parse FETCH_HEAD)
+          if [ "$(bash deploy/cd/gate.sh docs-only "$GITHUB_SHA" "$latest")" != true ]; then
+            echo "::error::main($latest)에 더 새로운 코드가 있어 $GITHUB_SHA 은(는) 배포하지 않습니다."
+            exit 1
+          fi
       - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
         with:
           role-to-assume: ${{ vars.AWS_ROLE_ARN }}
@@ -102,5 +129,6 @@ jobs:
           fi
       - name: 배포 주소 확인
         run: |
-          curl --fail --silent --show-error --retry 10 --retry-delay 6 --retry-all-errors \
-            "$SITE_URL/api/actuator/health" | grep -q '"status":"UP"'
+          body=$(curl --fail --silent --show-error --retry 10 --retry-delay 6 --retry-all-errors \
+            "$SITE_URL/api/actuator/health")
+          [[ $body == *'"status":"UP"'* ]]

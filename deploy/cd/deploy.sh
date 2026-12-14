@@ -68,11 +68,12 @@ if [ "$migrated" = 1 ]; then
 fi
 
 healthy() {
-  local deadline=$((SECONDS + HEALTH_TIMEOUT))
+  local deadline=$((SECONDS + HEALTH_TIMEOUT)) body
   while [ "$SECONDS" -lt "$deadline" ]; do
     # API 포트는 밖에 열려 있지 않아 caddy 컨테이너에서 확인한다.
-    if docker compose exec -T caddy wget -qO- -T 5 http://api:8080/actuator/health 2>>"$log" \
-        | grep -q '"status":"UP"'; then
+    # pipefail에서 grep -q로 바로 이으면 앞 명령이 끊겨 실패로 보일 수 있어 응답을 먼저 받는다.
+    if body=$(docker compose exec -T caddy wget -qO- -T 5 http://api:8080/actuator/health 2>>"$log") \
+        && [[ $body == *'"status":"UP"'* ]]; then
       return 0
     fi
     sleep 3
