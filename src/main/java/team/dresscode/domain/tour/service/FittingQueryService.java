@@ -1,21 +1,26 @@
 package team.dresscode.domain.tour.service;
 
+import java.time.ZoneId;
+import java.util.Arrays;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.IntStream;
 
+import org.springframework.core.io.Resource;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import team.dresscode.common.response.ApiException;
 import team.dresscode.common.storage.ImageStorage;
+import team.dresscode.domain.catalog.service.TagCategory;
 import team.dresscode.domain.design.service.LatestBaseDesignTags;
 import team.dresscode.domain.design.service.StyleTag;
 import team.dresscode.domain.design.service.StyleTagReader;
 import team.dresscode.domain.tour.controller.dto.FittingDetail;
 import team.dresscode.domain.tour.controller.dto.FittingDetail.Comparison;
-import team.dresscode.domain.tour.controller.dto.FittingDetail.MatchStatus;
+import team.dresscode.domain.tour.controller.dto.FittingDetail.MatchResult;
 import team.dresscode.domain.tour.controller.dto.FittingSummary;
 import team.dresscode.domain.tour.repository.FittingRepository;
 import team.dresscode.domain.tour.repository.FittingRepository.Entry;
@@ -23,9 +28,6 @@ import team.dresscode.domain.tour.repository.FittingRepository.Entry;
 @Service
 @Transactional(readOnly = true)
 public class FittingQueryService {
-    private static final List<String> CATEGORIES = List.of(
-            "SILHOUETTE", "MATERIAL", "NECKLINE", "SHOULDER", "WAIST", "EMBELLISHMENT");
-
     private final FittingRepository fittings;
     private final LatestBaseDesignTags baseTags;
     private final StyleTagReader tags;
@@ -40,9 +42,9 @@ public class FittingQueryService {
     }
 
     private record Scored(Entry entry, FittingMatch match) {
-        FittingSummary summary(int rank) {
+        FittingSummary summary(int rank, String imageUrl) {
             return new FittingSummary(entry.id(), rank, entry.number(), entry.number() + "번 드레스",
-                    entry.shop(), entry.rating(), match.percent(), match.matchedCount(), match.comparedCount());
+                    entry.shop(), entry.rating(), match.percent(), match.matchedCount(), match.comparedCount(), imageUrl);
         }
     }
 
@@ -58,7 +60,30 @@ public class FittingQueryService {
 
     public List<FittingSummary> list(long owner) {
         var ranked = ranking(owner, comparisonBase(owner));
-        return IntStream.range(0, ranked.size()).mapToObj(i -> ranked.get(i).summary(i + 1)).toList();
+        return IntStream.range(0, ranked.size()).mapToObj(i -> {
+            var item = ranked.get(i);
+            var entry = item.entry();
+            String imageUrl = storage.urlOf(entry.imageKey());
+            if (imageUrl == null && entry.firstPhotoId() != null) {
+                imageUrl = photoUrl(entry.firstPhotoId());
+            }
+            return item.summary(i + 1, imageUrl);
+        }).toList();
+    }
+
+    private String photoUrl(long mediaId) {
+        return storage.urlOf("fittings/" + mediaId);
+    }
+
+    public record PhotoContent(Resource file, MediaType type) {}
+
+    public PhotoContent photo(long owner, long mediaId) {
+        var photo = fittings.photo(owner, mediaId).orElseThrow(FittingQueryService::notFound);
+        if (photo.mimeType() == null || !List.of("image/jpeg", "image/png", "image/webp").contains(photo.mimeType())) {
+            throw notFound();
+        }
+        var file = storage.readPhoto(photo.key()).orElseThrow(FittingQueryService::notFound);
+        return new PhotoContent(file, MediaType.parseMediaType(photo.mimeType()));
     }
 
     public FittingDetail detail(long owner, long id) {
@@ -68,12 +93,17 @@ public class FittingQueryService {
         for (int i = 0; i < ranked.size(); i++) {
             var item = ranked.get(i);
             if (item.entry().id() == id) {
-                var comparisons = CATEGORIES.stream().map(category -> compare(category,
-                        base.get(category), item.entry().tags().get(category))).toList();
-                return new FittingDetail(item.summary(i + 1), evaluation.freeText(), evaluation.liked(),
-                        evaluation.disliked(), evaluation.designId(),
-                        evaluation.imageKey() == null ? null : storage.urlOf(evaluation.imageKey()),
-                        fittings.photoIds(owner, id), comparisons);
+                var entry = item.entry();
+                var comparisons = Arrays.stream(TagCategory.values()).map(category -> compare(category,
+                        base.get(category.name()), entry.tags().get(category.name()))).toList();
+                var photos = fittings.photoIds(owner, id).stream()
+                        .map(mediaId -> new FittingDetail.Photo(mediaId, photoUrl(mediaId))).toList();
+                var summary = item.summary(i + 1, storage.urlOf(entry.imageKey()));
+                return new FittingDetail(id, summary.rank(), summary.sequenceNo(), summary.name(),
+                        summary.shopName(), summary.rating(), summary.matchPercent(), summary.matchedCount(),
+                        summary.comparedCount(), evaluation.freeText(), evaluation.liked(), evaluation.disliked(),
+                        evaluation.designId(), summary.imageUrl(),
+                        evaluation.createdAt().atZone(ZoneId.of("Asia/Seoul")).toOffsetDateTime(), photos, comparisons);
             }
         }
         throw notFound();
@@ -85,10 +115,10 @@ public class FittingQueryService {
         return base == null ? Map.of() : base;
     }
 
-    private Comparison compare(String category, Long base, Long fitting) {
-        MatchStatus status = base == null || fitting == null ? MatchStatus.EXCLUDED
-                : base.equals(fitting) ? MatchStatus.MATCH : MatchStatus.DIFFERENT;
-        return new Comparison(category, base, label(base), fitting, label(fitting), status);
+    private Comparison compare(TagCategory category, Long base, Long fitting) {
+        MatchResult result = base == null || fitting == null ? MatchResult.SKIPPED
+                : base.equals(fitting) ? MatchResult.MATCH : MatchResult.DIFF;
+        return new Comparison(category.name(), category.label(), base, label(base), fitting, label(fitting), result);
     }
 
     private String label(Long id) {

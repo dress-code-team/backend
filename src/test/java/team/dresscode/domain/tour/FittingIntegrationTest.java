@@ -19,6 +19,7 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.context.WebApplicationContext;
+import team.dresscode.common.storage.ImageStorage;
 import tools.jackson.databind.ObjectMapper;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -31,6 +32,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 class FittingIntegrationTest {
     @Autowired WebApplicationContext context;
     @Autowired JdbcTemplate db;
+    @Autowired ImageStorage storage;
     @Autowired ObjectMapper json;
     MockMvc mvc;
     long owner;
@@ -70,16 +72,22 @@ class FittingIntegrationTest {
         long id = json.readTree(response.getContentAsString()).get("data").get("fittingId").asLong();
         var me = user(Long.toString(owner));
         mvc.perform(get("/me/fittings").with(me)).andExpect(status().isOk())
-                .andExpect(jsonPath("$.data[0].fittingId").value(id))
-                .andExpect(jsonPath("$.data[0].matchPercent").value(org.hamcrest.Matchers.nullValue()))
-                .andExpect(jsonPath("$.data[0].comparedCount").value(0));
+                .andExpect(jsonPath("$.data.fittings[0].imageUrl").value(org.hamcrest.Matchers.nullValue()))
+                .andExpect(jsonPath("$.data.fittings[0].fittingId").value(id))
+                .andExpect(jsonPath("$.data.fittings[0].matchPercent").value(org.hamcrest.Matchers.nullValue()))
+                .andExpect(jsonPath("$.data.fittings[0].comparedCount").value(0));
         mvc.perform(get("/fittings/{id}", id).with(me)).andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.summary.matchPercent").value(org.hamcrest.Matchers.nullValue()))
-                .andExpect(jsonPath("$.data.summary.comparedCount").value(0))
+                .andExpect(jsonPath("$.data.matchPercent").value(org.hamcrest.Matchers.nullValue()))
+                .andExpect(jsonPath("$.data.comparedCount").value(0))
                 .andExpect(jsonPath("$.data.comparisons.length()").value(6))
-                .andExpect(jsonPath("$.data.comparisons[*].status", org.hamcrest.Matchers.everyItem(
-                        org.hamcrest.Matchers.is("EXCLUDED"))))
-                .andExpect(jsonPath("$.data.comparisons[0].fittingTagId").value(11));
+                .andExpect(jsonPath("$.data.comparisons[*].result", org.hamcrest.Matchers.everyItem(
+                        org.hamcrest.Matchers.is("SKIPPED"))))
+                .andExpect(jsonPath("$.data.summary").doesNotHaveJsonPath())
+                .andExpect(jsonPath("$.data.createdAt").isString())
+                .andExpect(jsonPath("$.data.comparisons[0].categoryLabel").value("전체 스타일"))
+                .andExpect(jsonPath("$.data.comparisons[0].tagLabel").value("A라인"))
+                .andExpect(jsonPath("$.data.comparisons[0].baseTagLabel").value(org.hamcrest.Matchers.nullValue()))
+                .andExpect(jsonPath("$.data.comparisons[0].tagId").value(11));
     }
 
     @Test
@@ -113,27 +121,59 @@ class FittingIntegrationTest {
                 """, owner, input, result);
         for (int repeat = 0; repeat < 2; repeat++) {
             mvc.perform(get("/me/fittings").with(me)).andExpect(status().isOk())
-                    .andExpect(jsonPath("$.data[*].sequenceNo", org.hamcrest.Matchers.contains(2, 4, 6, 1, 5, 3)))
-                    .andExpect(jsonPath("$.data[*].rank", org.hamcrest.Matchers.contains(1, 2, 3, 4, 5, 6)))
-                    .andExpect(jsonPath("$.data[0].matchPercent").value(83))
-                    .andExpect(jsonPath("$.data[2].matchPercent").value(50))
-                    .andExpect(jsonPath("$.data[3].matchPercent").value(0))
-                    .andExpect(jsonPath("$.data[4].matchPercent").value(org.hamcrest.Matchers.nullValue()))
-                    .andExpect(jsonPath("$.data[5].matchPercent").value(100));
+                    .andExpect(jsonPath("$.data.fittings[*].sequenceNo", org.hamcrest.Matchers.contains(2, 4, 6, 1, 5, 3)))
+                    .andExpect(jsonPath("$.data.fittings[*].rank", org.hamcrest.Matchers.contains(1, 2, 3, 4, 5, 6)))
+                    .andExpect(jsonPath("$.data.fittings[0].matchPercent").value(83))
+                    .andExpect(jsonPath("$.data.fittings[2].matchPercent").value(50))
+                    .andExpect(jsonPath("$.data.fittings[3].matchPercent").value(0))
+                    .andExpect(jsonPath("$.data.fittings[4].matchPercent").value(org.hamcrest.Matchers.nullValue()))
+                    .andExpect(jsonPath("$.data.fittings[5].matchPercent").value(100));
         }
         for (var example : Map.of(1, 83, 2, 100, 5, 50).entrySet()) {
             mvc.perform(get("/fittings/{id}", ids.get(example.getKey())).with(me))
                     .andExpect(status().isOk())
-                    .andExpect(jsonPath("$.data.summary.matchPercent").value(example.getValue()))
+                    .andExpect(jsonPath("$.data.matchPercent").value(example.getValue()))
                     .andExpect(jsonPath("$.data.comparisons.length()").value(6))
-                    .andExpect(jsonPath("$.data.comparisons[0].status").value("MATCH"));
+                    .andExpect(jsonPath("$.data.comparisons[0].baseTagLabel").value("A라인"))
+                    .andExpect(jsonPath("$.data.comparisons[0].result").value("MATCH"));
         }
         mvc.perform(get("/fittings/{id}", ids.getFirst()).with(me))
-                .andExpect(jsonPath("$.data.comparisons[0].status").value("DIFFERENT"))
-                .andExpect(jsonPath("$.data.comparisons[1].status").value("EXCLUDED"));
-        mvc.perform(get("/me/fittings").with(stranger)).andExpect(jsonPath("$.data").isEmpty());
+                .andExpect(jsonPath("$.data.comparisons[0].result").value("DIFF"))
+                .andExpect(jsonPath("$.data.comparisons[1].result").value("SKIPPED"));
+        mvc.perform(get("/me/fittings").with(stranger)).andExpect(jsonPath("$.data.fittings").isEmpty());
         mvc.perform(get("/fittings/{id}", ids.getFirst()).with(stranger))
                 .andExpect(status().isNotFound()).andExpect(jsonPath("$.code").value("TOUR404"));
+    }
+
+    @Test
+    void firstPhotoIsAnOwnerOnlyFallbackWhenThereIsNoReferenceImage() throws Exception {
+        byte[] bytes = {1, 2, 3};
+        String key = storage.save("fittings", "png", bytes);
+        try {
+            long id = photo(owner);
+            db.update("UPDATE fitting_photos SET storage_key = ? WHERE media_id = ?", key, id);
+            var me = user(Long.toString(owner));
+            String path = "/files/fittings/" + id;
+            mvc.perform(get(path).with(me)).andExpect(status().isNotFound());
+            var response = create("""
+                    {"shopName":"샵","rating":5,"photoMediaIds":[%d,%d]}
+                    """.formatted(id, photo(owner))).andExpect(status().isCreated()).andReturn().getResponse();
+            long fittingId = json.readTree(response.getContentAsString()).get("data").get("fittingId").asLong();
+            mvc.perform(get("/me/fittings").with(me))
+                    .andExpect(jsonPath("$.data.fittings[0].imageUrl", org.hamcrest.Matchers.endsWith(path)));
+            mvc.perform(get("/fittings/{id}", fittingId).with(me))
+                    .andExpect(jsonPath("$.data.photos[0].url", org.hamcrest.Matchers.endsWith(path)))
+                    .andExpect(jsonPath("$.data.photos[0].mediaId").value(id));
+            mvc.perform(get(path).with(me)).andExpect(status().isOk())
+                    .andExpect(header().string("Cache-Control", org.hamcrest.Matchers.containsString("no-store")))
+                    .andExpect(content().contentType(MediaType.IMAGE_PNG)).andExpect(content().bytes(bytes));
+            mvc.perform(get(path)).andExpect(status().isUnauthorized());
+            mvc.perform(get(path).with(user(Long.toString(other)))).andExpect(status().isNotFound());
+            mvc.perform(get("/files/" + key).with(user(Long.toString(other))))
+                    .andExpect(status().is4xxClientError());
+        } finally {
+            storage.delete(key);
+        }
     }
 
     private long photo(long user) {
@@ -167,7 +207,13 @@ class FittingIntegrationTest {
             .andExpect(jsonPath("$.data.matchPercent").value(org.hamcrest.Matchers.nullValue()))
             .andExpect(jsonPath("$.data.comparedCount").value(0));
         // Docs are public only in the local profile; exercise MVC generation in CI as well.
-        MockMvcBuilders.webAppContextSetup(context).build().perform(get("/v3/api-docs"))
+        var docs = MockMvcBuilders.webAppContextSetup(context).build().perform(get("/v3/api-docs"))
+            .andExpect(jsonPath("$.info.version").isString())
+            .andExpect(jsonPath("$.components.schemas.FittingList.properties.fittings.type").value("array"))
+            .andExpect(jsonPath("$.components.schemas.FittingDetail.properties.createdAt.format").value("date-time"))
+            .andExpect(jsonPath("$.components.schemas.FittingDetail.properties.photos.type").value("array"))
+            .andExpect(jsonPath("$.components.schemas.Comparison.properties.result.enum",
+                    org.hamcrest.Matchers.contains("MATCH", "DIFF", "SKIPPED")))
             .andExpect(status().isOk())
             .andExpect(jsonPath("$.paths['/me/fittings'].post.requestBody.required").value(true))
             .andExpect(jsonPath("$.paths['/me/fittings'].get.responses['200'].content").exists())
@@ -183,6 +229,13 @@ class FittingIntegrationTest {
             .andExpect(jsonPath("$.components.schemas.CreateFittingRequest.properties.freeText.maxLength").value(100))
             .andExpect(jsonPath("$.components.schemas.CreateFittingRequest.properties.likedText.maxLength").value(2000))
             .andExpect(jsonPath("$.components.schemas.CreateFittingRequest.properties.dislikedText.maxLength").value(2000));
+        for (var field : List.of("FittingSummary.imageUrl", "FittingSummary.matchPercent",
+                "FittingDetail.matchPercent", "FittingDetail.freeText", "FittingDetail.likedText",
+                "FittingDetail.dislikedText", "FittingDetail.designId", "FittingDetail.imageUrl",
+                "Comparison.baseTagId", "Comparison.baseTagLabel", "Comparison.tagId", "Comparison.tagLabel")) {
+            docs.andExpect(jsonPath("$.components.schemas." + field.replace(".", ".properties.") + ".type",
+                    org.hamcrest.Matchers.hasItem("null")));
+        }
     }
 
     @Test
@@ -251,6 +304,7 @@ class FittingIntegrationTest {
         long input = design(owner, "BUILDER_INPUT", "BASE");
         db.update("INSERT INTO design_tags (design_id, category_code, tag_id) VALUES (?, 'SILHOUETTE', 11)", input);
         long reference = design(owner, "GENERATED", "FITTING");
+        db.update("UPDATE dress_designs SET image_key = 'designs/ref.png' WHERE design_id = ?", reference);
         long photo = photo(owner);
         create("""
                 {"shopName":"샵","rating":5,"tagIds":[11,21,31,41,51,62],"freeText":"진주",
@@ -267,10 +321,12 @@ class FittingIntegrationTest {
                 .containsEntry("dress_no", 1L).containsEntry("mime_type", "image/png")
                 .containsEntry("liked_text", "밝은 느낌").containsEntry("disliked_text", "무게");
         assertThat(((Number) saved.get("byte_size")).longValue()).isEqualTo(256L);
+        mvc.perform(get("/me/fittings").with(user(Long.toString(owner))))
+                .andExpect(jsonPath("$.data.fittings[0].imageUrl", org.hamcrest.Matchers.endsWith("/files/designs/ref.png")));
         mvc.perform(get("/fittings/{id}", saved.get("fitting_id")).with(user(Long.toString(owner))))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.designId").value(reference))
-                .andExpect(jsonPath("$.data.photoMediaIds[0]").value(photo))
+                .andExpect(jsonPath("$.data.photos[0].mediaId").value(photo))
                 .andExpect(jsonPath("$.data.freeText").value("진주"))
                 .andExpect(jsonPath("$.data.likedText").value("밝은 느낌"))
                 .andExpect(jsonPath("$.data.dislikedText").value("무게"));

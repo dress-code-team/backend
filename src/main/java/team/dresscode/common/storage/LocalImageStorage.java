@@ -5,6 +5,7 @@ import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.Optional;
 import java.util.UUID;
 
 import org.slf4j.Logger;
@@ -12,6 +13,8 @@ import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.CacheControl;
+import org.springframework.core.io.FileSystemResource;
+import org.springframework.core.io.Resource;
 import org.springframework.web.servlet.config.annotation.ResourceHandlerRegistry;
 import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
 
@@ -47,6 +50,15 @@ class LocalImageStorage implements ImageStorage, WebMvcConfigurer {
     }
 
     @Override
+    public Optional<Resource> readPhoto(String key) {
+        var file = root.resolve(key).normalize();
+        if (!file.startsWith(root.resolve("fittings")) || !Files.isRegularFile(file)) {
+            return Optional.empty();
+        }
+        return Optional.of(new FileSystemResource(file));
+    }
+
+    @Override
     public void delete(String key) {
         var file = root.resolve(key).normalize();
         if (!file.startsWith(root)) {
@@ -67,7 +79,9 @@ class LocalImageStorage implements ImageStorage, WebMvcConfigurer {
     @Override
     public void addResourceHandlers(ResourceHandlerRegistry registry) {
         // 파일 이름이 매번 새로 만들어져 내용이 바뀌지 않으므로 브라우저가 오래 보관해도 된다.
-        registry.addResourceHandler(URL_PREFIX + "**").addResourceLocations(root.toUri().toString())
+        String designs = root.resolve("designs").toUri().toString();
+        registry.addResourceHandler(URL_PREFIX + "designs/**")
+                .addResourceLocations(designs.endsWith("/") ? designs : designs + "/")
                 .setCacheControl(CacheControl.maxAge(Duration.ofDays(365)).cachePublic().immutable());
     }
 }

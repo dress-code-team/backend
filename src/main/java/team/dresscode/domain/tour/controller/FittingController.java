@@ -1,7 +1,6 @@
 package team.dresscode.domain.tour.controller;
 
 import java.security.Principal;
-import java.util.List;
 
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.media.Content;
@@ -9,14 +8,17 @@ import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import io.swagger.v3.oas.annotations.responses.ApiResponses;
 import jakarta.validation.Valid;
+import org.springframework.core.io.Resource;
+import org.springframework.http.CacheControl;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 import team.dresscode.common.response.ApiException;
 import team.dresscode.common.response.ApiResponse;
 import team.dresscode.domain.tour.controller.dto.CreateFittingRequest;
 import team.dresscode.domain.tour.controller.dto.FittingCreated;
 import team.dresscode.domain.tour.controller.dto.FittingDetail;
-import team.dresscode.domain.tour.controller.dto.FittingSummary;
+import team.dresscode.domain.tour.controller.dto.FittingList;
 import team.dresscode.domain.tour.service.FittingQueryService;
 import team.dresscode.domain.tour.service.FittingService;
 
@@ -39,8 +41,8 @@ public class FittingController {
         @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "401", description = "AUTH401",
                 content = @Content(schema = @Schema(implementation = ApiResponse.class)))
     })
-    public ApiResponse<List<FittingSummary>> list(Principal principal) {
-        return ApiResponse.ok(queries.list(ownerId(principal)));
+    public ApiResponse<FittingList> list(Principal principal) {
+        return ApiResponse.ok(new FittingList(queries.list(ownerId(principal))));
     }
 
     @GetMapping("/fittings/{fittingId}")
@@ -56,6 +58,24 @@ public class FittingController {
     })
     public ApiResponse<FittingDetail> detail(Principal principal, @PathVariable long fittingId) {
         return ApiResponse.ok(queries.detail(ownerId(principal), fittingId));
+    }
+
+    @GetMapping("/files/fittings/{mediaId}")
+    @Operation(summary = "내 피팅 첨부 사진 조회")
+    @ApiResponses({
+        @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "400", description = "COMMON400",
+                content = @Content(schema = @Schema(implementation = ApiResponse.class))),
+        @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "200", description = "첨부 사진",
+                content = {@Content(mediaType = "image/jpeg"), @Content(mediaType = "image/png"),
+                        @Content(mediaType = "image/webp")}),
+        @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "401", description = "AUTH401",
+                content = @Content(schema = @Schema(implementation = ApiResponse.class))),
+        @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "404", description = "TOUR404",
+                content = @Content(schema = @Schema(implementation = ApiResponse.class)))
+    })
+    public ResponseEntity<Resource> photo(Principal principal, @PathVariable long mediaId) {
+        var photo = queries.photo(ownerId(principal), mediaId);
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).contentType(photo.type()).body(photo.file());
     }
 
     @PostMapping("/me/fittings")
