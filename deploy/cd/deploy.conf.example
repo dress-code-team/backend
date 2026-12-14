@@ -1,0 +1,5 @@
+# 서버의 /etc/dresscode/deploy.conf 로 복사해 채운다(root 소유, 권한 600). 비밀값은 넣지 않는다.
+APP_DIR=/home/ubuntu/dresscode
+ECR_REPOSITORY=<계정 ID>.dkr.ecr.ap-northeast-2.amazonaws.com/dresscode-backend
+RDS_INSTANCE_ID=dresscode-db
+AWS_REGION=ap-northeast-2

@@ -1,0 +1,37 @@
+{
+  "schemaVersion": "2.2",
+  "description": "드레스코드 백엔드 배포. 서버에 설치한 deploy.sh만 실행한다.",
+  "parameters": {
+    "ImageDigest": {
+      "type": "String",
+      "description": "ECR 이미지 digest",
+      "allowedPattern": "^sha256:[a-f0-9]{64}$",
+      "interpolationType": "ENV_VAR"
+    },
+    "GitSha": {
+      "type": "String",
+      "description": "배포하는 커밋",
+      "allowedPattern": "^[a-f0-9]{40}$",
+      "interpolationType": "ENV_VAR"
+    },
+    "ConfigHash": {
+      "type": "String",
+      "description": "저장소의 compose.yaml, Caddyfile 해시",
+      "allowedPattern": "^[a-f0-9]{64}$",
+      "interpolationType": "ENV_VAR"
+    }
+  },
+  "mainSteps": [
+    {
+      "action": "aws:runShellScript",
+      "name": "deploy",
+      "precondition": { "StringEquals": ["platformType", "Linux"] },
+      "inputs": {
+        "timeoutSeconds": "2700",
+        "runCommand": [
+          "exec /opt/dresscode/deploy.sh \"$SSM_ImageDigest\" \"$SSM_GitSha\" \"$SSM_ConfigHash\""
+        ]
+      }
+    }
+  ]
+}

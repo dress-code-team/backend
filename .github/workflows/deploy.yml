@@ -1,0 +1,106 @@
+# main에 병합되면 백엔드를 배포한다. 저장소 변수 DEPLOY_ENABLED가 'true'가 아니면 아무것도 하지 않는다.
+name: Deploy
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: >-
+      vars.DEPLOY_ENABLED == 'true' &&
+      github.repository == 'dress-code-team/backend' &&
+      github.ref == 'refs/heads/main'
+    uses: ./.github/workflows/ci.yml
+
+  deploy:
+    needs: verify
+    # 서버(t4g)와 같은 ARM에서 이미지를 만든다.
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 70
+    environment:
+      name: production
+      url: ${{ vars.SITE_URL }}
+    # 진행 중인 배포는 끊지 않는다.
+    concurrency:
+      group: deploy-production
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      AWS_ROLE_ARN: ${{ vars.AWS_ROLE_ARN }}
+      AWS_REGION: ${{ vars.AWS_REGION }}
+      ECR_REPOSITORY: ${{ vars.ECR_REPOSITORY }}
+      EC2_INSTANCE_ID: ${{ vars.EC2_INSTANCE_ID }}
+      SSM_DOCUMENT: ${{ vars.SSM_DOCUMENT }}
+      SITE_URL: ${{ vars.SITE_URL }}
+    steps:
+      - name: 환경 변수 확인
+        run: |
+          for name in AWS_ROLE_ARN AWS_REGION ECR_REPOSITORY EC2_INSTANCE_ID SSM_DOCUMENT SITE_URL; do
+            if [ -z "${!name}" ]; then
+              echo "::error::production 환경 변수 $name 이(가) 없습니다."
+              exit 1
+            fi
+          done
+      # 대기하거나 재실행하는 사이 main이 바뀌었으면 과거 버전을 올리지 않는다.
+      - name: main 최신 커밋인지 확인
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          latest=$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)
+          if [ "$latest" != "$GITHUB_SHA" ]; then
+            echo "::error::main은 $latest 입니다. $GITHUB_SHA 은(는) 배포하지 않습니다."
+            exit 1
+          fi
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+      - name: 이미지 빌드와 ECR 업로드
+        id: image
+        run: |
+          find_digest() {
+            aws ecr describe-images --repository-name "${ECR_REPOSITORY#*/}" \
+              --image-ids imageTag="$GITHUB_SHA" --query 'imageDetails[0].imageDigest' --output text
+          }
+          # 태그는 바꿀 수 없으므로, 같은 커밋을 다시 실행하면 올려 둔 이미지를 쓴다.
+          if ! digest=$(find_digest 2>/dev/null); then
+            migrations=$(cd src/main/resources/db/migration && sha256sum -- *.sql | sha256sum | cut -c1-64)
+            aws ecr get-login-password | docker login --username AWS --password-stdin "${ECR_REPOSITORY%%/*}"
+            docker build --provenance=false --label "dresscode.migrations=$migrations" \
+              -t "$ECR_REPOSITORY:$GITHUB_SHA" .
+            docker push "$ECR_REPOSITORY:$GITHUB_SHA"
+            digest=$(find_digest)
+          fi
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+      - name: 서버 배포
+        env:
+          DIGEST: ${{ steps.image.outputs.digest }}
+        run: |
+          config=$(cd deploy && sha256sum compose.yaml Caddyfile | sha256sum | cut -c1-64)
+          id=$(aws ssm send-command --document-name "$SSM_DOCUMENT" --instance-ids "$EC2_INSTANCE_ID" \
+            --parameters "ImageDigest=$DIGEST,GitSha=$GITHUB_SHA,ConfigHash=$config" \
+            --query Command.CommandId --output text)
+          status=Pending
+          for _ in $(seq 300); do
+            sleep 10
+            status=$(aws ssm get-command-invocation --command-id "$id" --instance-id "$EC2_INSTANCE_ID" \
+              --query Status --output text 2>/dev/null) || status=Pending
+            case "$status" in Pending|InProgress|Delayed) ;; *) break ;; esac
+          done
+          aws ssm get-command-invocation --command-id "$id" --instance-id "$EC2_INSTANCE_ID" \
+            --query StandardOutputContent --output text
+          if [ "$status" != Success ]; then
+            echo "::error::서버 배포 결과: $status. docs/deploy.md의 '자동 배포가 실패했을 때'를 확인하세요."
+            exit 1
+          fi
+      - name: 배포 주소 확인
+        run: |
+          curl --fail --silent --show-error --retry 10 --retry-delay 6 --retry-all-errors \
+            "$SITE_URL/api/actuator/health" | grep -q '"status":"UP"'
