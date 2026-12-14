@@ -5,6 +5,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.function.Function;
+import java.util.random.RandomGenerator;
 import java.util.stream.Collectors;
 
 import org.springframework.data.domain.PageRequest;
@@ -82,6 +83,17 @@ public class DesignQueryService {
                 })
                 .toList();
         return new DesignPage(content, page, size, found.getTotalElements(), found.getTotalPages());
+    }
+
+    /** 취향 탐색에 보여 줄 기본 이미지를 선택지가 다양하게 섞이도록 고른다. 준비된 이미지가 limit보다 적으면 있는 만큼이다. */
+    @Transactional(readOnly = true)
+    public List<DesignDetail> pickCurated(int limit) {
+        if (limit < 1) {
+            throw ApiException.badRequest("limit은 1 이상이어야 합니다.");
+        }
+        return CuratedDesignSelector.select(designs.findCuratedWithTags(), limit, RandomGenerator.getDefault()).stream()
+                .map(design -> detail(design, null))
+                .toList();
     }
 
     /** input은 생성된 이미지를 만든 빌더 입력이다. 생성된 이미지가 아니면 null이고 디자인 자신의 태그를 쓴다. */
