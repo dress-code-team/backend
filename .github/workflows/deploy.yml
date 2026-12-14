@@ -1,0 +1,135 @@
+# main에 병합되면 백엔드를 배포한다. 저장소 변수 DEPLOY_ENABLED가 'true'가 아니면 아무것도 하지 않는다.
+name: Deploy
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  # 문서만 바뀐 병합은 건너뛴다. paths-ignore로 막으면 앞선 코드 배포가 최신 확인에서 함께 빠질 수 있다.
+  changes:
+    if: >-
+      vars.DEPLOY_ENABLED == 'true' &&
+      github.repository == 'dress-code-team/backend' &&
+      github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      deploy: ${{ steps.gate.outputs.deploy }}
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: gate
+        env:
+          BEFORE: ${{ github.event.before }}
+        # 수동 실행은 항상 배포한다.
+        run: |
+          deploy=true
+          if [ "$GITHUB_EVENT_NAME" = push ] &&
+              [ "$(bash deploy/cd/gate.sh docs-only "$BEFORE" "$GITHUB_SHA")" = true ]; then
+            deploy=false
+            echo "::notice::문서만 바뀌어 배포하지 않습니다."
+          fi
+          echo "deploy=$deploy" >> "$GITHUB_OUTPUT"
+
+  verify:
+    needs: changes
+    if: needs.changes.outputs.deploy == 'true'
+    uses: ./.github/workflows/ci.yml
+
+  deploy:
+    needs: verify
+    # 서버(t4g)와 같은 ARM에서 이미지를 만든다.
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 70
+    environment:
+      name: production
+      url: ${{ vars.SITE_URL }}
+    # 진행 중인 배포는 끊지 않는다.
+    concurrency:
+      group: deploy-production
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      AWS_ROLE_ARN: ${{ vars.AWS_ROLE_ARN }}
+      AWS_REGION: ${{ vars.AWS_REGION }}
+      ECR_REPOSITORY: ${{ vars.ECR_REPOSITORY }}
+      EC2_INSTANCE_ID: ${{ vars.EC2_INSTANCE_ID }}
+      SSM_DOCUMENT: ${{ vars.SSM_DOCUMENT }}
+      SITE_URL: ${{ vars.SITE_URL }}
+    steps:
+      - name: 환경 변수 확인
+        run: |
+          for name in AWS_ROLE_ARN AWS_REGION ECR_REPOSITORY EC2_INSTANCE_ID SSM_DOCUMENT SITE_URL; do
+            if [ -z "${!name}" ]; then
+              echo "::error::production 환경 변수 $name 이(가) 없습니다."
+              exit 1
+            fi
+          done
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          fetch-depth: 0
+          # 아래에서 main을 다시 받으므로 읽기 전용 토큰을 남긴다. 저장소가 비공개가 돼도 동작해야 한다.
+          persist-credentials: true
+      # 대기하거나 재실행하는 사이 코드가 더 바뀌었으면 과거 버전을 올리지 않는다.
+      # 문서만 더 병합됐으면 그 병합은 배포를 건너뛰므로 이 커밋을 올려야 한다.
+      - name: 뒤에 코드 변경이 없는지 확인
+        run: |
+          git fetch --quiet origin main
+          latest=$(git rev-parse FETCH_HEAD)
+          if [ "$(bash deploy/cd/gate.sh docs-only "$GITHUB_SHA" "$latest")" != true ]; then
+            echo "::error::main($latest)에 더 새로운 코드가 있어 $GITHUB_SHA 은(는) 배포하지 않습니다."
+            exit 1
+          fi
+      - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+      - name: 이미지 빌드와 ECR 업로드
+        id: image
+        run: |
+          find_digest() {
+            aws ecr describe-images --repository-name "${ECR_REPOSITORY#*/}" \
+              --image-ids imageTag="$GITHUB_SHA" --query 'imageDetails[0].imageDigest' --output text
+          }
+          # 태그는 바꿀 수 없으므로, 같은 커밋을 다시 실행하면 올려 둔 이미지를 쓴다.
+          if ! digest=$(find_digest 2>/dev/null); then
+            migrations=$(cd src/main/resources/db/migration && sha256sum -- *.sql | sha256sum | cut -c1-64)
+            aws ecr get-login-password | docker login --username AWS --password-stdin "${ECR_REPOSITORY%%/*}"
+            docker build --provenance=false --label "dresscode.migrations=$migrations" \
+              -t "$ECR_REPOSITORY:$GITHUB_SHA" .
+            docker push "$ECR_REPOSITORY:$GITHUB_SHA"
+            digest=$(find_digest)
+          fi
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+      - name: 서버 배포
+        env:
+          DIGEST: ${{ steps.image.outputs.digest }}
+        run: |
+          config=$(cd deploy && sha256sum compose.yaml Caddyfile | sha256sum | cut -c1-64)
+          id=$(aws ssm send-command --document-name "$SSM_DOCUMENT" --instance-ids "$EC2_INSTANCE_ID" \
+            --parameters "ImageDigest=$DIGEST,GitSha=$GITHUB_SHA,ConfigHash=$config" \
+            --query Command.CommandId --output text)
+          status=Pending
+          for _ in $(seq 300); do
+            sleep 10
+            status=$(aws ssm get-command-invocation --command-id "$id" --instance-id "$EC2_INSTANCE_ID" \
+              --query Status --output text 2>/dev/null) || status=Pending
+            case "$status" in Pending|InProgress|Delayed) ;; *) break ;; esac
+          done
+          aws ssm get-command-invocation --command-id "$id" --instance-id "$EC2_INSTANCE_ID" \
+            --query StandardOutputContent --output text
+          if [ "$status" != Success ]; then
+            echo "::error::서버 배포 결과: $status. docs/deploy.md의 '자동 배포가 실패했을 때'를 확인하세요."
+            exit 1
+          fi
+      - name: 배포 주소 확인
+        run: |
+          body=$(curl --fail --silent --show-error --retry 10 --retry-delay 6 --retry-all-errors \
+            "$SITE_URL/api/actuator/health")
+          [[ $body == *'"status":"UP"'* ]]
