@@ -169,17 +169,18 @@ aws s3 sync dist s3://<버킷> --exclude "assets/*" --cache-control "no-cache"
 - `docker compose down -v`와 `docker volume rm`은 이미지를 지운다. 쓰지 않는다.
 
 ## 스키마가 바뀌는 재배포
-1. RDS 수동 스냅샷을 만들고 상태가 **Available**이 될 때까지 기다린다. 💰
-   `V8`(디자인 소유자 외래 키)을 처음 적용하기 전에는 주인 없는 디자인이 없는지 RDS에서 확인한다. 0이 아니면 멈춘다.
+1. EC2의 `~/dresscode`에서 `sudo docker compose stop api`로 쓰기를 막는다. 배포가 끝날 때까지 API는 중단된다.
+2. RDS 수동 스냅샷을 만들고 상태가 **Available**이 될 때까지 기다린다. 💰
+   `V8`(디자인 소유자 외래 키)을 처음 적용하기 전에는 주인 없는 디자인이 없는지 RDS에서 확인한다. 0이 아니면 배포를 멈추고 `sudo docker compose start api`로 기존 API를 다시 켠다.
    ```sql
    SELECT COUNT(*) FROM dress_designs d LEFT JOIN users u ON u.user_id = d.user_id
    WHERE d.user_id IS NOT NULL AND u.user_id IS NULL;
    ```
-2. 새 `compose.yaml`을 서버에 복사하고 `.env`에 새 값을 채운다. `.env`를 `.env.example`로 덮어쓰지 않는다.
-3. 이미지를 보낸 뒤 `IMAGE_TAG`를 바꾸고 `sudo docker compose up -d --no-build`를 실행한다.
-4. 로그에서 Flyway 적용 버전을 확인한 뒤 10번 확인을 한다.
+3. 새 `compose.yaml`을 서버에 복사하고 `.env`에 새 값을 채운다. `.env`를 `.env.example`로 덮어쓰지 않는다.
+4. 이미지를 보낸 뒤 `IMAGE_TAG`를 바꾸고 `sudo docker compose up -d --no-build`를 실행한다.
+5. 로그에서 Flyway 적용 버전을 확인한 뒤 10번 확인을 한다.
 
-마이그레이션이 중간에 실패하면 MySQL은 일부만 적용된 상태로 남을 수 있다. 다시 실행하지 말고 로그를 남긴 뒤 스냅샷 복원을 검토한다.
+마이그레이션이 중간에 실패하면 MySQL은 일부만 적용된 상태로 남을 수 있다. 다시 실행하지 말고, 먼저 `sudo docker compose stop api`로 자동 재시작을 멈춘 뒤 `sudo docker compose logs api`를 저장하고 스냅샷 복원을 검토한다.
 복원은 새 RDS 인스턴스가 만들어지므로 `RDS_HOST`를 바꿔야 한다.
 
 ## 갱신과 되돌리기
