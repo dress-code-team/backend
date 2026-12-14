@@ -169,6 +169,52 @@ class Review(unittest.TestCase):
         gh.assert_called_with("/contents/src/Service.java?ref=abc")
         self.assertEqual(p.gate(good, False)[0], "failure")
 
+    @patch.object(p, "ask")
+    @patch.object(p, "gh")
+    def test_result_design_duplicate_requires_sql_evidence(self, gh, ask):
+        import base64
+        name = "DesignQueryService.java"
+        line = ".collect(Collectors.toMap(ImageGenerationJob::getResultDesignId,"
+        repo = "ImageGenerationJobRepository.java"
+        code = {name: line, repo: "+List<ImageGenerationJob> findByResultDesignIdIn(Collection<Long> ids);"}
+        finding = dict(level="중", location=name, needs_db=True, evidence="중복 키", action="확인")
+        migration = "V7__create_image_generation_jobs.sql"
+        sql = (Path(__file__).resolve().parents[2] / p.MIGRATIONS / migration).read_text(encoding="utf-8")
+        unique = "UNIQUE KEY uk_image_generation_jobs_result (result_design_id),"
+        verdict = dict(index=1, status="refuted", reason="결과 ID 유일", quote=line,
+                       migration=migration, sql_quote=unique)
+        ask.return_value = dict(checks=[verdict])
+
+        def verify():
+            gh.side_effect = [
+                dict(type="file", path=name, encoding="base64", content=base64.b64encode(line.encode())),
+                [dict(type="file", name=migration, size=len(sql.encode()), sha="v7")],
+                dict(type="file", path=p.MIGRATIONS + "/" + migration, encoding="base64",
+                     sha="v7", content=base64.b64encode(sql.encode()))]
+            return p.verify(dict(findings=[finding], limits=""), code, "abc")
+
+        self.assertTrue(verify()["excluded"])
+        self.assertTrue(all(c.args[0].endswith("?ref=abc") for c in gh.call_args_list))
+        data = ask.call_args.args[2]
+        self.assertIn(unique, data["migrations"][migration])
+        self.assertEqual(data["repositories"], {repo: code[repo]})
+        verdict.update(status="confirmed", sql_quote="UNIQUE KEY missing (result_design_id)")
+        self.assertTrue(verify()["uncertain"])
+        verdict.update(sql_quote=unique)
+        with patch.object(p, "INPUT_LIMIT", 1000):
+            self.assertTrue(verify()["uncertain"])
+            self.assertNotIn("migrations", ask.call_args.args[2])
+
+    @patch.object(p, "gh")
+    def test_migrations_do_not_use_partial_history(self, gh):
+        gh.return_value = [dict(type="file", name="V1__schema.sql", size=40001)]
+        self.assertEqual(p.migration_evidence("abc"), {})
+        gh.return_value = [dict(type="file", name="../V1__schema.sql", size=5)]
+        self.assertEqual(p.migration_evidence("abc"), {})
+        gh.side_effect = TimeoutError()
+        self.assertEqual(p.migration_evidence("abc"), {})
+        self.assertEqual(gh.call_count, 3)
+
     def test_ambiguous_quote(self):
         self.assertIsNone(p.source_line("expire(job);\nexpire(job);", "expire(job);"))
 
