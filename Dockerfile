@@ -16,6 +16,8 @@ RUN awk '/BEGIN CERTIFICATE/{close(f); f="/tmp/rds-" ++n ".crt"} f{print > f}' /
     && rm /tmp/rds*
 WORKDIR /app
 COPY --from=build /app/build/libs/*-SNAPSHOT.jar app.jar
+# 생성 이미지 저장 폴더. 볼륨을 처음 붙일 때 이 소유자가 복사되므로 실행 사용자에게 준다.
+RUN mkdir storage && chown 10001 storage
 USER 10001
 EXPOSE 8080
 ENTRYPOINT ["java", "-XX:MaxRAMPercentage=60", "-jar", "app.jar"]
