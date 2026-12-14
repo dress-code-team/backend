@@ -48,7 +48,7 @@ class MemberController {
     @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "200", description = "COMMON200",
             useReturnTypeSchema = true)
     @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "400",
-            description = "COMMON400: 닉네임이 비었거나 20자 초과, 값의 형식이 다름",
+            description = "COMMON400: 닉네임이 비었거나 20자 초과, 줄바꿈·제어 문자 포함, 값의 형식이 다름",
             content = @Content(schema = @Schema(implementation = ApiResponse.class)))
     @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "401",
             description = "AUTH401, AUTH4011, AUTH4012",

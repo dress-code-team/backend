@@ -148,6 +148,26 @@ class MemberApiTest {
     }
 
     @Test
+    void nicknameNeedsSomethingVisibleAndNoLineBreaks() throws Exception {
+        var userId = newUser();
+        var token = tokens.issue(userId, 1L);
+        for (var nickname : new String[] {"\\u200b", "\\u2060", "\\ufeff", "\\u200d", " \\u200b\\u00a0\\u2060 ",
+                "가\n나", "가\r나", "가\t나", "가\\u2028나", "가\\u2029나", "가\\u0000나"}) {
+            assertError("PATCH", token, "{\"nickname\":\"" + nickname.replace("\n", "\\n")
+                    .replace("\r", "\\r").replace("\t", "\\t") + "\"}", 400, "COMMON400");
+        }
+        assertThat(data("GET", userId, null).get("nickname").asString()).isEqualTo("다운");
+
+        var trimmed = data("PATCH", userId, "{\"nickname\":\"\\u200b\\n다운\\ufeff\\u2060\"}");
+        assertThat(trimmed.get("nickname").asString()).isEqualTo("다운");
+
+        // 조합 이모지를 잇는 U+200D는 서식 문자지만 지우지 않는다.
+        var joiner = Character.toString(0x200D);
+        var family = data("PATCH", userId, "{\"nickname\":\"👩\\u200d👩\\u200d👧\"}");
+        assertThat(family.get("nickname").asString()).isEqualTo("👩" + joiner + "👩" + joiner + "👧");
+    }
+
+    @Test
     void rejectsMissingExpiredOrOrphanedTokens() throws Exception {
         for (var method : new String[] {"GET", "PATCH"}) {
             var body = method.equals("GET") ? null : "{}";
