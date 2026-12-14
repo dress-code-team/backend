@@ -1,6 +1,6 @@
 # 첫 배포 절차 (운영 환경 하나)
 
-[인프라 구성 계획](infrastructure.md)의 EC2 + RDS + S3 + CloudFront를 서울 리전(`ap-northeast-2`)에 만든다. 시험 서버, 자동 배포, 사진 업로드와 사진용 S3는 이번 범위가 아니다.
+[인프라 구성 계획](infrastructure.md)의 EC2 + RDS + S3 + CloudFront를 서울 리전(`ap-northeast-2`)에 만든다. 시험 서버, 자동 배포, 사진 업로드와 사진용 S3는 이번 범위가 아니다. 생성 이미지는 EC2의 Docker 볼륨에 저장한다.
 
 ```
 브라우저 ──HTTPS──> CloudFront ─┬─ 기본   ──> S3 (비공개, OAC)      프론트 dist
@@ -122,6 +122,8 @@ sudo docker compose logs --tail=100 api
 ```
 - `JWT_SECRET`은 32바이트 이상(`openssl rand -hex 32`).
 - `GOOGLE_CLIENT_ID`는 프론트 `src/auth/google.js`의 값과 같아야 한다. 시크릿은 같은 OAuth 클라이언트의 것을 쓴다.
+- `OPENAI_API_KEY`는 이 서비스용으로 발급하고 OpenAI 쪽에서 사용 한도를 정한다. 이미지 생성은 요금이 생긴다. 💰
+- `PUBLIC_BASE_URL`은 `https://<배포 도메인>.cloudfront.net/api`이다. 생성 이미지 주소가 `<PUBLIC_BASE_URL>/files/designs/...`가 되므로 `/api`를 빼면 화면에서 이미지가 보이지 않는다.
 - 첫 시작 때 Flyway가 RDS에 테이블을 만든다. `main`의 마이그레이션만 배포한다.
 - 인증서: 443은 CloudFront에서만 열려 있어 Caddy의 `tls-alpn-01` 검증은 실패한다. 첫 배포에서는 이 실패 뒤 80 포트의 `http-01`로 발급됐다. 발급과 갱신을 위해 **80 포트를 닫지 않는다.**
 - `docker compose config`는 비밀값을 그대로 출력하므로 화면 공유 중에 쓰지 않는다.
@@ -143,6 +145,7 @@ aws s3 sync dist s3://<버킷> --exclude "assets/*" --cache-control "no-cache"
 | `https://<배포 주소>/no-such.js` | 404 |
 | `https://api-origin.<도메인>/actuator/health` 직접 | 내 컴퓨터에서는 연결 안 됨(443은 CloudFront만) |
 | 구글 로그인 | 로그인 후 화면 이동 |
+| 이미지 생성 1건 (요금 발생) | 작업이 `SUCCEEDED`, `imageUrl`이 `/api/files/designs/...`이고 열림. `api` 컨테이너를 다시 만들어도 열림 |
 
 배포한 백엔드·프론트 커밋 SHA를 기록한다.
 
@@ -152,6 +155,7 @@ aws s3 sync dist s3://<버킷> --exclude "assets/*" --cache-control "no-cache"
 - 화면 주소: https://d3gjpalukp1qiu.cloudfront.net
 - 확인: `/api/actuator/health` 200, 비로그인 401, Flyway V1~V5 적용, 인증서 발급, Google 로그인(시크릿 창 포함), 새로고침
 - 확인 필요: 없는 정적 파일의 404, API 원본 직접 접속 차단, 백업 복원
+- 첫 배포 뒤 `Caddyfile` 로그 필터(`X-Origin-Verify` 삭제)를 서버에 적용했고 health 200을 확인했다(2026-12-14 기록).
 
 | 문서의 계획 | 실제 |
 | --- | --- |
@@ -159,6 +163,25 @@ aws s3 sync dist s3://<버킷> --exclude "assets/*" --cache-control "no-cache"
 | RDS 자동 백업 7일 | 1일 (무료 플랜 제한) |
 | CloudFront 요금·WAF 지정 없음 | 종량제, WAF 끔 |
 | 인증서 검증 방식 언급 없음 | `tls-alpn-01` 실패(443 제한) 후 `http-01`로 발급 |
+
+## 생성 이미지 보관
+- 이미지는 EC2의 `api_storage` 볼륨에 있다. 컨테이너를 다시 만들어도 남지만 **RDS 백업에는 들어가지 않고**, 인스턴스(디스크)를 지우면 사라진다.
+- `docker compose down -v`와 `docker volume rm`은 이미지를 지운다. 쓰지 않는다.
+
+## 스키마가 바뀌는 재배포
+1. EC2의 `~/dresscode`에서 `sudo docker compose stop api`로 쓰기를 막는다. 배포가 끝날 때까지 API는 중단된다.
+2. RDS 수동 스냅샷을 만들고 상태가 **Available**이 될 때까지 기다린다. 💰
+   `V8`(디자인 소유자 외래 키)을 처음 적용하기 전에는 주인 없는 디자인이 없는지 RDS에서 확인한다. 0이 아니면 배포를 멈추고 `sudo docker compose start api`로 기존 API를 다시 켠다.
+   ```sql
+   SELECT COUNT(*) FROM dress_designs d LEFT JOIN users u ON u.user_id = d.user_id
+   WHERE d.user_id IS NOT NULL AND u.user_id IS NULL;
+   ```
+3. 새 `compose.yaml`을 서버에 복사하고 `.env`에 새 값을 채운다. `.env`를 `.env.example`로 덮어쓰지 않는다.
+4. 이미지를 보낸 뒤 `IMAGE_TAG`를 바꾸고 `sudo docker compose up -d --no-build`를 실행한다.
+5. 로그에서 Flyway 적용 버전을 확인한 뒤 10번 확인을 한다.
+
+마이그레이션이 중간에 실패하면 MySQL은 일부만 적용된 상태로 남을 수 있다. 다시 실행하지 말고, 먼저 `sudo docker compose stop api`로 자동 재시작을 멈춘 뒤 `sudo docker compose logs api`를 저장하고 스냅샷 복원을 검토한다.
+복원은 새 RDS 인스턴스가 만들어지므로 `RDS_HOST`를 바꿔야 한다.
 
 ## 갱신과 되돌리기
 - 갱신: 8번의 이미지 전송 후 `.env`의 `IMAGE_TAG`를 바꾸고 `sudo docker compose up -d --no-build`

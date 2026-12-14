@@ -13,6 +13,11 @@ services:
       JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET}
       GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:?set GOOGLE_CLIENT_ID}
       GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:?set GOOGLE_CLIENT_SECRET}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:?set OPENAI_API_KEY}
+      PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:?set PUBLIC_BASE_URL}
+      STORAGE_DIR: /app/storage
+    volumes:
+      - api_storage:/app/storage
     restart: unless-stopped
     logging: &logging
       driver: json-file
@@ -38,5 +43,6 @@ services:
     logging: *logging
 
 volumes:
+  api_storage:
   caddy_data:
   caddy_config:
