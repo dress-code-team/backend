@@ -279,23 +279,39 @@ def history(route):
     raise RuntimeError("Approval history exceeds limit")
 
 
+def authorized_comment(event):
+    # Recheck edits/deletions of a previous command so they can revoke approval.
+    comment = event["comment"]
+    user = comment["user"]
+    body = (event.get("changes", {}).get("body", {}).get("from")
+            if event["action"] == "edited" else comment.get("body"))
+    return body == COMMAND and maintainer(user) and can_write(user["login"])
+
+
+def review_order(row):
+    # GitHub timestamps are UTC to the second. Fail closed on simultaneous decisions.
+    return (row["submitted_at"], row["state"] != "APPROVED", row.get("id", 0))
+
+
 def approvals(pr, after):
     author = pr["user"]
     # Recheck the commenter's current authority independently of PR authorship.
     for row in history(f"/issues/{NUMBER}/comments?since={quote(after)}"):
         user = row.get("user") or {}
-        if ((row.get("body") or "").strip() == COMMAND
+        if (row.get("body") == COMMAND
                 and row["created_at"] == row["updated_at"] and row["created_at"] > after
                 and maintainer(user) and can_write(user["login"])):
             return True
 
-    # GitHub lists PR reviews in chronological order across pages.
+    # Compare decisions across all pages before checking the selected commit.
     latest = {}
     for row in history(f"{PR}/reviews?"):
         user = row.get("user") or {}
         if (user.get("id") and user["id"] != author.get("id")
                 and row.get("state") in ("APPROVED", "CHANGES_REQUESTED", "DISMISSED")):
-            latest[user["id"]] = row
+            previous = latest.get(user["id"])
+            if previous is None or review_order(row) > review_order(previous):
+                latest[user["id"]] = row
     for row in latest.values():
         user = row["user"]
         if (row["state"] == "APPROVED" and row["commit_id"] == pr["head"]["sha"]
@@ -394,6 +410,12 @@ def run_review(pr, sha):
 
 
 def main():
+    if os.getenv("GITHUB_EVENT_NAME") == "issue_comment":
+        if os.getenv("B1_MODE") == "review":
+            raise ValueError("Invalid review trigger")
+        if not authorized_comment(json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text(encoding="utf-8"))):
+            print("Skipping unauthorized or unrelated comment")
+            return
     pr = gh(PR)
     if pr["state"] != "open" or pr["draft"] or pr["base"]["ref"] != "main":
         print("Skipping inactive PR")

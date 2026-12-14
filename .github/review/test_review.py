@@ -1,3 +1,4 @@
+import json
 import os
 import tempfile
 import unittest
@@ -83,6 +84,46 @@ class Review(unittest.TestCase):
     owner = dict(id=118531320, login="wjdekdns1028", type="User")
     when = "2026-12-13T03:00:00Z"
     later = "2026-12-13T03:01:00Z"
+
+    @patch.object(p, "can_write", return_value=True)
+    def test_command_events(self, can_write):
+        comment = dict(user=self.owner, body=p.COMMAND)
+        for action in ("created", "deleted"):
+            self.assertTrue(p.authorized_comment(dict(action=action, comment=comment)))
+        for body in ("see " + p.COMMAND, p.COMMAND + " extra", p.COMMAND.upper()):
+            self.assertFalse(p.authorized_comment(dict(action="created", comment=comment | dict(body=body))))
+        self.assertFalse(p.authorized_comment(dict(action="edited", comment=comment,
+                                                  changes={"body": {"from": "old"}})))
+        self.assertTrue(p.authorized_comment(dict(action="edited", comment=comment | dict(body="removed"),
+                                                 changes={"body": {"from": p.COMMAND}})))
+        can_write.return_value = False
+        self.assertFalse(p.authorized_comment(dict(action="created", comment=comment)))
+
+    @patch.object(p, "gh")
+    def test_unprivileged_command_stops_before_pr_lookup(self, gh):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "event.json"
+            comment = dict(user=dict(id=99, login="dev", type="User"), body=p.COMMAND)
+            path.write_text(json.dumps(dict(action="created", comment=comment)), encoding="utf-8")
+            with patch.dict(os.environ, GITHUB_EVENT_NAME="issue_comment",
+                            GITHUB_EVENT_PATH=str(path), B1_MODE="approval"):
+                p.main()
+        gh.assert_not_called()
+
+    @patch.object(p, "can_write", return_value=True)
+    @patch.object(p, "gh")
+    def test_latest_decision_across_pages(self, gh, can_write):
+        approved = dict(id=7, state="APPROVED", user=self.owner, commit_id="abc", submitted_at=self.later)
+        for state in ("CHANGES_REQUESTED", "DISMISSED"):
+            for timestamp, expected in [(self.when, True), (self.later, False),
+                                        ("2026-12-13T03:02:00Z", False)]:
+                denied = approved | dict(id=6, state=state, submitted_at=timestamp)
+                for first, second in [(approved, denied), (denied, approved)]:
+                    gh.side_effect = [[], [first] + [dict(state="COMMENTED")] * 99, [second]]
+                    self.assertEqual(p.approvals(fixture(), self.when), expected)
+        stale = approved | dict(commit_id="old", submitted_at="2026-12-13T03:02:00Z")
+        gh.side_effect = [[], [stale, approved]]
+        self.assertFalse(p.approvals(fixture(), self.when))
 
     @patch.object(p, "can_write", return_value=True)
     @patch.object(p, "gh")
