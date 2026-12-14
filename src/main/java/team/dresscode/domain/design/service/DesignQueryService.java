@@ -1,0 +1,92 @@
+package team.dresscode.domain.design.service;
+
+import java.util.Comparator;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.function.Function;
+import java.util.stream.Collectors;
+
+import org.springframework.data.domain.PageRequest;
+import org.springframework.http.HttpStatus;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import team.dresscode.common.response.ApiException;
+import team.dresscode.common.storage.ImageStorage;
+import team.dresscode.domain.design.repository.DesignKind;
+import team.dresscode.domain.design.repository.DesignUsage;
+import team.dresscode.domain.design.repository.DressDesign;
+import team.dresscode.domain.design.repository.DressDesignRepository;
+import team.dresscode.domain.design.repository.ImageGenerationJob;
+import team.dresscode.domain.design.repository.ImageGenerationJobRepository;
+
+/** 저장된 디자인을 읽는다. */
+@Service
+public class DesignQueryService {
+    public static final int MAX_PAGE_SIZE = 50;
+
+    private final DressDesignRepository designs;
+    private final ImageGenerationJobRepository jobs;
+    private final StyleTagReader styleTags;
+    private final ImageStorage storage;
+
+    DesignQueryService(DressDesignRepository designs, ImageGenerationJobRepository jobs,
+            StyleTagReader styleTags, ImageStorage storage) {
+        this.designs = designs;
+        this.jobs = jobs;
+        this.styleTags = styleTags;
+        this.storage = storage;
+    }
+
+    /** 기본 이미지(CURATED)는 누구나, 빌더 입력과 생성된 이미지는 만든 사람만 본다. */
+    @Transactional(readOnly = true)
+    public DesignDetail find(Long userId, Long designId) {
+        var design = designs.findById(designId)
+                .filter(found -> found.getKind() == DesignKind.CURATED || userId.equals(found.getOwnerUserId()))
+                .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "DESIGN404", "디자인을 찾을 수 없습니다."));
+        if (design.getKind() != DesignKind.GENERATED) {
+            return detail(design, null);
+        }
+        var input = jobs.findByResultDesignIdIn(List.of(design.getId())).stream().findFirst()
+                .flatMap(job -> designs.findById(job.getInputDesignId()));
+        return detail(design, input.orElse(null));
+    }
+
+    /** 생성이 끝난 내 이미지를 최근 순으로. usage가 null이면 전체다. */
+    @Transactional(readOnly = true)
+    public DesignPage findGenerated(Long userId, DesignUsage usage, int page, int size) {
+        if (page < 0) {
+            throw ApiException.badRequest("page는 0 이상이어야 합니다.");
+        }
+        if (size < 1 || size > MAX_PAGE_SIZE) {
+            throw ApiException.badRequest("size는 1 이상 " + MAX_PAGE_SIZE + " 이하여야 합니다.");
+        }
+        var found = designs.findGenerated(userId, usage, PageRequest.of(page, size));
+        var generatedIds = found.getContent().stream().map(DressDesign::getId).toList();
+        // 이미지마다 따로 읽지 않도록 작업과 빌더 입력을 한 번씩만 조회한다.
+        Map<Long, Long> inputIdByGeneratedId = generatedIds.isEmpty() ? Map.of()
+                : jobs.findByResultDesignIdIn(generatedIds).stream()
+                        .collect(Collectors.toMap(ImageGenerationJob::getResultDesignId,
+                                ImageGenerationJob::getInputDesignId));
+        Map<Long, DressDesign> inputs = inputIdByGeneratedId.isEmpty() ? Map.of()
+                : designs.findAllWithTags(inputIdByGeneratedId.values()).stream()
+                        .collect(Collectors.toMap(DressDesign::getId, Function.identity()));
+        var content = found.getContent().stream()
+                .map(design -> detail(design, inputs.get(inputIdByGeneratedId.get(design.getId()))))
+                .toList();
+        return new DesignPage(content, page, size, found.getTotalElements(), found.getTotalPages());
+    }
+
+    /** input은 생성된 이미지를 만든 빌더 입력이다. 생성된 이미지가 아니면 null이고 디자인 자신의 태그를 쓴다. */
+    private DesignDetail detail(DressDesign design, DressDesign input) {
+        var source = input == null ? design : input;
+        var tags = source.getTagIdsByCategory().values().stream()
+                .map(styleTags::findById)
+                .flatMap(Optional::stream)
+                .sorted(Comparator.comparing(StyleTag::tagId))
+                .toList();
+        return new DesignDetail(design.getId(), design.getKind(), design.getUsage(),
+                storage.urlOf(design.getImageKey()), input == null ? null : input.getId(),
+                tags, source.getFreeText(), design.getCreatedAt());
+    }
+}
