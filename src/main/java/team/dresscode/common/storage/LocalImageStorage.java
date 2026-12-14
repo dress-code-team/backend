@@ -15,7 +15,7 @@ import org.springframework.http.CacheControl;
 import org.springframework.web.servlet.config.annotation.ResourceHandlerRegistry;
 import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
 
-/** 서버 로컬 폴더에 저장하고 /files/** 주소로 내준다. 파일 이름은 추측할 수 없는 값으로 만든다. */
+/** 서버 로컬 폴더에 저장하고 생성 이미지만 /files/designs/** 주소로 내준다. 파일 이름은 추측할 수 없는 값으로 만든다. */
 @Configuration
 class LocalImageStorage implements ImageStorage, WebMvcConfigurer {
     static final String URL_PREFIX = "/files/";
@@ -67,7 +67,9 @@ class LocalImageStorage implements ImageStorage, WebMvcConfigurer {
     @Override
     public void addResourceHandlers(ResourceHandlerRegistry registry) {
         // 파일 이름이 매번 새로 만들어져 내용이 바뀌지 않으므로 브라우저가 오래 보관해도 된다.
-        registry.addResourceHandler(URL_PREFIX + "**").addResourceLocations(root.toUri().toString())
+        String designs = root.resolve("designs").toUri().toString();
+        registry.addResourceHandler(URL_PREFIX + "designs/**")
+                .addResourceLocations(designs.endsWith("/") ? designs : designs + "/")
                 .setCacheControl(CacheControl.maxAge(Duration.ofDays(365)).cachePublic().immutable());
     }
 }
