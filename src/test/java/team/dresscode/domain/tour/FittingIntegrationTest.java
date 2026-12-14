@@ -63,6 +63,26 @@ class FittingIntegrationTest {
     }
 
     @Test
+    void withoutBaseDesignKeepsFittingsAndExcludesAllCategories() throws Exception {
+        var response = create("""
+                {"shopName":"샵","rating":5,"tagIds":[11,21]}
+                """).andExpect(status().isCreated()).andReturn().getResponse();
+        long id = json.readTree(response.getContentAsString()).get("data").get("fittingId").asLong();
+        var me = user(Long.toString(owner));
+        mvc.perform(get("/me/fittings").with(me)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data[0].fittingId").value(id))
+                .andExpect(jsonPath("$.data[0].matchPercent").value(org.hamcrest.Matchers.nullValue()))
+                .andExpect(jsonPath("$.data[0].comparedCount").value(0));
+        mvc.perform(get("/fittings/{id}", id).with(me)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.summary.matchPercent").value(org.hamcrest.Matchers.nullValue()))
+                .andExpect(jsonPath("$.data.summary.comparedCount").value(0))
+                .andExpect(jsonPath("$.data.comparisons.length()").value(6))
+                .andExpect(jsonPath("$.data.comparisons[*].status", org.hamcrest.Matchers.everyItem(
+                        org.hamcrest.Matchers.is("EXCLUDED"))))
+                .andExpect(jsonPath("$.data.comparisons[0].fittingTagId").value(11));
+    }
+
+    @Test
     void rankingAndDetailUseLatestSuccessfulBaseAndSeparateOwners() throws Exception {
         var me = user(Long.toString(owner));
         var stranger = user(Long.toString(other));

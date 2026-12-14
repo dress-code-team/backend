@@ -57,13 +57,13 @@ public class FittingQueryService {
     }
 
     public List<FittingSummary> list(long owner) {
-        var ranked = ranking(owner, baseTags.forUser(owner));
+        var ranked = ranking(owner, comparisonBase(owner));
         return IntStream.range(0, ranked.size()).mapToObj(i -> ranked.get(i).summary(i + 1)).toList();
     }
 
     public FittingDetail detail(long owner, long id) {
         var evaluation = fittings.evaluation(owner, id).orElseThrow(FittingQueryService::notFound);
-        var base = baseTags.forUser(owner);
+        var base = comparisonBase(owner);
         var ranked = ranking(owner, base);
         for (int i = 0; i < ranked.size(); i++) {
             var item = ranked.get(i);
@@ -77,6 +77,12 @@ public class FittingQueryService {
             }
         }
         throw notFound();
+    }
+
+    // 기본 시안이 없어도 기록은 보여 주고 여섯 분류 모두 비교에서 제외한다.
+    private Map<String, Long> comparisonBase(long owner) {
+        var base = baseTags.forUser(owner);
+        return base == null ? Map.of() : base;
     }
 
     private Comparison compare(String category, Long base, Long fitting) {
