@@ -3,7 +3,8 @@ name: dresscode-prod
 
 services:
   api:
-    image: dresscode-api:${IMAGE_TAG:?set IMAGE_TAG}
+    # 자동 배포는 API_IMAGE(ECR digest)를 .env에 쓴다. 손으로 배포할 때는 IMAGE_TAG를 쓴다.
+    image: ${API_IMAGE:-dresscode-api:${IMAGE_TAG:?set IMAGE_TAG}}
     build:
       context: ..
     environment:

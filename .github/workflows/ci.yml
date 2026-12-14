@@ -4,11 +4,14 @@ on:
     branches: [main]
   push:
     branches: [main]
+  # 배포 워크플로가 같은 검증을 다시 실행한다.
+  workflow_call:
 permissions:
   contents: read
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  # main 실행은 끊지 않는다. 배포 워크플로가 이 설정까지 함께 쓴다.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   verify:
     runs-on: ubuntu-latest
@@ -34,6 +37,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: python -IB -m unittest discover -s .github/review
+      - run: python -IB -m unittest discover -s deploy/cd
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
