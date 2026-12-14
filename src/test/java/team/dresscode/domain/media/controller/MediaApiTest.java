@@ -195,5 +195,6 @@ class MediaApiTest {
         var post = json.readTree(docs.body()).get("paths").get("/media").get("post");
         assertThat(post.get("requestBody").get("content").has("multipart/form-data")).isTrue();
         assertThat(post.get("responses").has("201")).isTrue();
+        assertThat(post.get("responses").get("415").get("content").toString()).contains("ApiResponse");
     }
 }

@@ -41,6 +41,9 @@ class MediaController {
     @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "401",
             description = "AUTH401, AUTH4011, AUTH4012",
             content = @Content(schema = @Schema(implementation = ApiResponse.class)))
+    @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "415",
+            description = "COMMON415: multipart/form-data가 아님",
+            content = @Content(schema = @Schema(implementation = ApiResponse.class)))
     ApiResponse<MediaUploaded> upload(@AuthenticationPrincipal Jwt jwt, @RequestPart("file") MultipartFile file)
             throws IOException {
         var uploaded = media.upload(Long.parseLong(jwt.getSubject()), file.getBytes());
