@@ -297,6 +297,8 @@ GitHub Actions는 OIDC로 AWS 역할을 받고, 서버에는 전용 SSM 문서(`
 | `MIGRATION_DEPLOY_FAILED` | **API 중지**, 잠금. 되돌리거나 복원하지 않음 | 아래 절차 |
 | `BLOCKED` | 이전 실패의 잠금이 남음 | 복구 후 잠금 해제 |
 
+자동 배포는 이미 떠 있는 서버를 갱신하는 용도다. `api` 컨테이너가 없으면(새 서버, `docker compose down` 뒤) `NO_RUNNING_API`로 끝나므로 먼저 손으로 올린다.
+
 `MIGRATION_DEPLOY_FAILED`이면 `/var/lib/dresscode/blocked`의 로그와 스냅샷 이름을 확인하고, RDS의 `flyway_schema_history`로 어디까지 적용됐는지 본다. 그다음 사람이 정한다.
 - DB가 그대로이거나 이전 앱과 호환되면: `.env`의 `API_IMAGE`를 `/var/lib/dresscode/env.previous`의 값으로 되돌리고(값이 없었다면 비우고) `sudo docker compose up -d --no-build`
 - DB를 되돌려야 하면: 스냅샷을 새 RDS 인스턴스로 복원하고 `.env`의 `RDS_HOST`, `deploy.conf`의 `RDS_INSTANCE_ID`, 인스턴스 역할의 DB ARN을 바꾼 뒤 이전 이미지를 켠다. 스냅샷 이후의 데이터는 없어진다.

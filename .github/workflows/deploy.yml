@@ -74,7 +74,8 @@ jobs:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           fetch-depth: 0
-          persist-credentials: false
+          # 아래에서 main을 다시 받으므로 읽기 전용 토큰을 남긴다. 저장소가 비공개가 돼도 동작해야 한다.
+          persist-credentials: true
       # 대기하거나 재실행하는 사이 코드가 더 바뀌었으면 과거 버전을 올리지 않는다.
       # 문서만 더 병합됐으면 그 병합은 배포를 건너뛰므로 이 커밋을 올려야 한다.
       - name: 뒤에 코드 변경이 없는지 확인
