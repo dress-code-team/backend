@@ -1,6 +1,7 @@
 package team.dresscode.domain.tour.controller;
 
 import java.security.Principal;
+import java.util.List;
 
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.media.Content;
@@ -14,6 +15,9 @@ import team.dresscode.common.response.ApiException;
 import team.dresscode.common.response.ApiResponse;
 import team.dresscode.domain.tour.controller.dto.CreateFittingRequest;
 import team.dresscode.domain.tour.controller.dto.FittingCreated;
+import team.dresscode.domain.tour.controller.dto.FittingDetail;
+import team.dresscode.domain.tour.controller.dto.FittingSummary;
+import team.dresscode.domain.tour.service.FittingQueryService;
 import team.dresscode.domain.tour.service.FittingService;
 
 @RestController
@@ -21,8 +25,37 @@ import team.dresscode.domain.tour.service.FittingService;
 public class FittingController {
     private final FittingService service;
 
-    public FittingController(FittingService service) {
+    private final FittingQueryService queries;
+
+    public FittingController(FittingService service, FittingQueryService queries) {
         this.service = service;
+        this.queries = queries;
+    }
+
+    @GetMapping("/me/fittings")
+    @Operation(summary = "내 드레스 순위", description = "별점과 일치율 내림차순, 비교 불가는 같은 별점의 마지막, 동점은 번호 오름차순")
+    @ApiResponses({
+        @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "200", description = "COMMON200"),
+        @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "401", description = "AUTH401",
+                content = @Content(schema = @Schema(implementation = ApiResponse.class)))
+    })
+    public ApiResponse<List<FittingSummary>> list(Principal principal) {
+        return ApiResponse.ok(queries.list(ownerId(principal)));
+    }
+
+    @GetMapping("/fittings/{fittingId}")
+    @Operation(summary = "내 피팅 상세와 기본 시안 비교")
+    @ApiResponses({
+        @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "200", description = "COMMON200"),
+        @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "400", description = "COMMON400",
+                content = @Content(schema = @Schema(implementation = ApiResponse.class))),
+        @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "401", description = "AUTH401",
+                content = @Content(schema = @Schema(implementation = ApiResponse.class))),
+        @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "404", description = "TOUR404",
+                content = @Content(schema = @Schema(implementation = ApiResponse.class)))
+    })
+    public ApiResponse<FittingDetail> detail(Principal principal, @PathVariable long fittingId) {
+        return ApiResponse.ok(queries.detail(ownerId(principal), fittingId));
     }
 
     @PostMapping("/me/fittings")

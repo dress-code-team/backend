@@ -62,6 +62,60 @@ class FittingIntegrationTest {
                 .contentType(MediaType.APPLICATION_JSON).content(body));
     }
 
+    @Test
+    void rankingAndDetailUseLatestSuccessfulBaseAndSeparateOwners() throws Exception {
+        var me = user(Long.toString(owner));
+        var stranger = user(Long.toString(other));
+        mvc.perform(get("/me/fittings")).andExpect(status().isUnauthorized());
+        mvc.perform(get("/fittings/1")).andExpect(status().isUnauthorized());
+        mvc.perform(get("/fittings/oops").with(me)).andExpect(status().isBadRequest());
+        var ids = new java.util.ArrayList<Long>();
+        for (String tags : List.of("[12]", "[11,21,31,41,51,62]", "[11,21,31,41,51,61]",
+                "[11,21,31,41,51,62]", "[]", "[11,21,31,42,52,62]")) {
+            int rating = ids.size() == 2 ? 4 : 5;
+            var body = create("""
+                    {"shopName":"샵","rating":%d,"tagIds":%s}
+                    """.formatted(rating, tags)).andExpect(status().isCreated())
+                    .andReturn().getResponse().getContentAsString();
+            ids.add(json.readTree(body).get("data").get("fittingId").asLong());
+        }
+        long input = design(owner, "BUILDER_INPUT", "BASE");
+        long result = design(owner, "GENERATED", "BASE");
+        db.update("""
+                INSERT INTO design_tags (design_id, category_code, tag_id) VALUES
+                (?, 'SILHOUETTE', 11), (?, 'MATERIAL', 21), (?, 'NECKLINE', 31),
+                (?, 'SHOULDER', 41), (?, 'WAIST', 51), (?, 'EMBELLISHMENT', 61)
+                """, input, input, input, input, input, input);
+        db.update("""
+                INSERT INTO image_generation_jobs
+                (user_id, input_design_id, result_design_id, request_key, status, finished_at)
+                VALUES (?, ?, ?, 'base', 'SUCCEEDED', NOW())
+                """, owner, input, result);
+        for (int repeat = 0; repeat < 2; repeat++) {
+            mvc.perform(get("/me/fittings").with(me)).andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data[*].sequenceNo", org.hamcrest.Matchers.contains(2, 4, 6, 1, 5, 3)))
+                    .andExpect(jsonPath("$.data[*].rank", org.hamcrest.Matchers.contains(1, 2, 3, 4, 5, 6)))
+                    .andExpect(jsonPath("$.data[0].matchPercent").value(83))
+                    .andExpect(jsonPath("$.data[2].matchPercent").value(50))
+                    .andExpect(jsonPath("$.data[3].matchPercent").value(0))
+                    .andExpect(jsonPath("$.data[4].matchPercent").value(org.hamcrest.Matchers.nullValue()))
+                    .andExpect(jsonPath("$.data[5].matchPercent").value(100));
+        }
+        for (var example : Map.of(1, 83, 2, 100, 5, 50).entrySet()) {
+            mvc.perform(get("/fittings/{id}", ids.get(example.getKey())).with(me))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.summary.matchPercent").value(example.getValue()))
+                    .andExpect(jsonPath("$.data.comparisons.length()").value(6))
+                    .andExpect(jsonPath("$.data.comparisons[0].status").value("MATCH"));
+        }
+        mvc.perform(get("/fittings/{id}", ids.getFirst()).with(me))
+                .andExpect(jsonPath("$.data.comparisons[0].status").value("DIFFERENT"))
+                .andExpect(jsonPath("$.data.comparisons[1].status").value("EXCLUDED"));
+        mvc.perform(get("/me/fittings").with(stranger)).andExpect(jsonPath("$.data").isEmpty());
+        mvc.perform(get("/fittings/{id}", ids.getFirst()).with(stranger))
+                .andExpect(status().isNotFound()).andExpect(jsonPath("$.code").value("TOUR404"));
+    }
+
     private long photo(long user) {
         var key = UUID.randomUUID().toString();
         db.update("INSERT INTO fitting_photos (user_id, storage_key, mime_type, byte_size) VALUES (?, ?, 'image/png', 256)",
@@ -96,6 +150,11 @@ class FittingIntegrationTest {
         MockMvcBuilders.webAppContextSetup(context).build().perform(get("/v3/api-docs"))
             .andExpect(status().isOk())
             .andExpect(jsonPath("$.paths['/me/fittings'].post.requestBody.required").value(true))
+            .andExpect(jsonPath("$.paths['/me/fittings'].get.responses['200'].content").exists())
+            .andExpect(jsonPath("$.paths['/me/fittings'].get.responses['401']").exists())
+            .andExpect(jsonPath("$.paths['/fittings/{fittingId}'].get.responses['404']").exists())
+            .andExpect(jsonPath("$.components.schemas.FittingDetail.properties.comparisons").exists())
+            .andExpect(jsonPath("$.components.schemas.FittingSummary.properties.rank.type").value("integer"))
             .andExpect(jsonPath("$.paths['/me/fittings'].post.responses['201'].content").exists())
             .andExpect(jsonPath("$.paths['/me/fittings'].post.responses['400']").exists())
             .andExpect(jsonPath("$.paths['/me/fittings'].post.responses['401']").exists())
@@ -188,6 +247,13 @@ class FittingIntegrationTest {
                 .containsEntry("dress_no", 1L).containsEntry("mime_type", "image/png")
                 .containsEntry("liked_text", "밝은 느낌").containsEntry("disliked_text", "무게");
         assertThat(((Number) saved.get("byte_size")).longValue()).isEqualTo(256L);
+        mvc.perform(get("/fittings/{id}", saved.get("fitting_id")).with(user(Long.toString(owner))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.designId").value(reference))
+                .andExpect(jsonPath("$.data.photoMediaIds[0]").value(photo))
+                .andExpect(jsonPath("$.data.freeText").value("진주"))
+                .andExpect(jsonPath("$.data.likedText").value("밝은 느낌"))
+                .andExpect(jsonPath("$.data.dislikedText").value("무게"));
         assertThat(db.queryForList("SELECT tag_id FROM fitting_tags WHERE fitting_id = ?", Long.class, saved.get("fitting_id")))
                 .containsExactlyInAnyOrder(11L, 21L, 31L, 41L, 51L, 62L);
         create("{\"shopName\":\"샵\",\"rating\":4,\"designId\":" + reference + "}")

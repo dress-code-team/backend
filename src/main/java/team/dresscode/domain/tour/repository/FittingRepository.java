@@ -1,6 +1,11 @@
 package team.dresscode.domain.tour.repository;
 
 import java.sql.Statement;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
 import java.util.OptionalLong;
 
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -13,6 +18,50 @@ public class FittingRepository {
 
     public FittingRepository(JdbcTemplate db) {
         this.db = db;
+    }
+
+    public record Entry(long id, long number, String shop, int rating, Map<String, Long> tags) {}
+    public record Evaluation(String freeText, String liked, String disliked, Long designId, String imageKey) {}
+
+    public List<Entry> findAll(long owner) {
+        return db.query("""
+                SELECT f.fitting_id, f.dress_no, f.shop_name, f.rating, t.category_code, t.tag_id
+                FROM fitting_records f LEFT JOIN fitting_tags t ON t.fitting_id = f.fitting_id
+                WHERE f.user_id = ?
+                """, rs -> {
+            var records = new LinkedHashMap<Long, Entry>();
+            while (rs.next()) {
+                long id = rs.getLong("fitting_id");
+                var entry = records.get(id);
+                if (entry == null) {
+                    entry = new Entry(id, rs.getLong("dress_no"), rs.getString("shop_name"),
+                            rs.getInt("rating"), new HashMap<>());
+                    records.put(id, entry);
+                }
+                String category = rs.getString("category_code");
+                if (category != null) {
+                    entry.tags().put(category, rs.getLong("tag_id"));
+                }
+            }
+            return List.copyOf(records.values());
+        }, owner);
+    }
+
+    public Optional<Evaluation> evaluation(long owner, long id) {
+        return db.query("""
+                SELECT f.free_text, f.liked_text, f.disliked_text, d.design_id, d.image_key
+                FROM fitting_records f LEFT JOIN dress_designs d
+                    ON d.design_id = f.reference_design_id AND d.user_id = f.user_id
+                WHERE f.user_id = ? AND f.fitting_id = ?
+                """, (rs, row) -> new Evaluation(rs.getString("free_text"), rs.getString("liked_text"),
+                        rs.getString("disliked_text"), rs.getObject("design_id", Long.class),
+                        rs.getString("image_key")), owner, id).stream().findFirst();
+    }
+
+    public List<Long> photoIds(long owner, long id) {
+        return db.queryForList("""
+                SELECT media_id FROM fitting_photos WHERE user_id = ? AND fitting_id = ? ORDER BY media_id
+                """, Long.class, owner, id);
     }
 
     public OptionalLong nextNumber(long owner) {
