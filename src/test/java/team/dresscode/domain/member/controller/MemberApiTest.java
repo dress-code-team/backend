@@ -134,6 +134,20 @@ class MemberApiTest {
     }
 
     @Test
+    void nicknameTreatsNonBreakingSpacesAsSpaces() throws Exception {
+        var userId = newUser();
+        var token = tokens.issue(userId, 1L);
+        for (var space : new String[] {"\\u00a0", "\\u2007", "\\u202f", "\\u00a0 \\u202f"}) {
+            assertError("PATCH", token, "{\"nickname\":\"" + space + "\"}", 400, "COMMON400");
+        }
+        assertThat(data("GET", userId, null).get("nickname").asString()).isEqualTo("다운");
+
+        // 앞뒤만 지우고 이름 안의 공백은 그대로 둔다.
+        var saved = data("PATCH", userId, "{\"nickname\":\"\\u00a0새\\u00a0이름\\u202f\"}");
+        assertThat(saved.get("nickname").asString()).isEqualTo("새" + Character.toString(0x00A0) + "이름");
+    }
+
+    @Test
     void rejectsMissingExpiredOrOrphanedTokens() throws Exception {
         for (var method : new String[] {"GET", "PATCH"}) {
             var body = method.equals("GET") ? null : "{}";
