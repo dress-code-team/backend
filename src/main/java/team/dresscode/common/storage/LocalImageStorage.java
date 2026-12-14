@@ -5,6 +5,7 @@ import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.Optional;
 import java.util.UUID;
 
 import org.slf4j.Logger;
@@ -12,6 +13,8 @@ import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.CacheControl;
+import org.springframework.core.io.FileSystemResource;
+import org.springframework.core.io.Resource;
 import org.springframework.web.servlet.config.annotation.ResourceHandlerRegistry;
 import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
 
@@ -44,6 +47,15 @@ class LocalImageStorage implements ImageStorage, WebMvcConfigurer {
             throw new UncheckedIOException(e);
         }
         return key;
+    }
+
+    @Override
+    public Optional<Resource> readPhoto(String key) {
+        var file = root.resolve(key).normalize();
+        if (!file.startsWith(root.resolve("fittings")) || !Files.isRegularFile(file)) {
+            return Optional.empty();
+        }
+        return Optional.of(new FileSystemResource(file));
     }
 
     @Override
