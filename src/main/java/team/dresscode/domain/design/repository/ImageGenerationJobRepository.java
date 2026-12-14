@@ -1,5 +1,6 @@
 package team.dresscode.domain.design.repository;
 
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 
@@ -27,6 +28,9 @@ public interface ImageGenerationJobRepository extends JpaRepository<ImageGenerat
     void addExtraRequestKey(Long userId, String requestKey, Long jobId);
 
     Optional<ImageGenerationJob> findByIdAndUserId(Long id, Long userId);
+
+    /** 생성된 이미지를 만든 작업. 이미지가 어떤 빌더 입력에서 나왔는지 찾을 때 쓴다. */
+    List<ImageGenerationJob> findByResultDesignIdIn(Collection<Long> resultDesignIds);
 
     List<ImageGenerationJob> findByStatusIn(List<JobStatus> statuses);
 
