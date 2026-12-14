@@ -241,8 +241,7 @@ def render(report):
     return "\n\n".join(lines)
 
 
-MAINTAINER = "wjdekdns1028"
-MAINTAINER_ID = 118531320
+MAINTAINERS = {"wjdekdns1028": 118531320, "mins2269": 146416296}
 COMMAND = "/maintainer-approve"
 
 
@@ -250,7 +249,7 @@ def maintainer(user):
     login = user.get("login")
     if user.get("type") != "User" or not login or not user.get("id"):
         return False
-    if user["id"] == MAINTAINER_ID and login == MAINTAINER:
+    if MAINTAINERS.get(login) == user["id"]:
         return True
     token = os.getenv("B1_ORG_MEMBERS_TOKEN")
     if not token:
@@ -363,7 +362,7 @@ def run_review(pr, sha):
         summary = f"PR #{NUMBER} · {sha} · context {context['pin']}\n\n" + render(report)
         eligible = conclusion == "success" or title.startswith("중 ·")
         if eligible:
-            approvers = MAINTAINER
+            approvers = ", ".join(MAINTAINERS)
             if os.getenv("B1_ORG_MEMBERS_TOKEN"):
                 approvers += " 또는 dress-code-team 조직 소유자 한 명"
             summary += (f"\n\n최종 승인 가능 계정은 {approvers}입니다. 이 결과 게시 후 "

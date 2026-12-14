@@ -118,6 +118,25 @@ class Review(unittest.TestCase):
         can_write.return_value = False
         self.assertFalse(p.approvals(pr, self.when))
 
+    @patch.object(p, "can_write", return_value=True)
+    @patch.object(p, "gh")
+    def test_mins2269_approval_routes(self, gh, can_write):
+        user = dict(id=146416296, login="mins2269", type="User")
+        comment = dict(user=user, body=p.COMMAND, created_at=self.later, updated_at=self.later)
+        reviews = []
+        gh.side_effect = lambda path: [comment] if path.startswith("/issues/") else reviews
+        own = fixture() | {"user": user}
+        self.assertTrue(p.approvals(own, self.when))
+        can_write.assert_called_with("mins2269")
+        self.assertFalse(p.approvals(fixture(), self.when))
+        reviews.append(dict(user=user, state="APPROVED", commit_id="abc", submitted_at=self.later))
+        self.assertTrue(p.approvals(fixture(), self.when))
+        can_write.return_value = False
+        self.assertFalse(p.approvals(own, self.when))
+        self.assertFalse(p.approvals(fixture(), self.when))
+        for change in (dict(id=self.owner["id"]), dict(login="other"), dict(type="Bot")):
+            self.assertFalse(p.maintainer(user | change))
+
     @patch.dict(os.environ, B1_ORG_MEMBERS_TOKEN="test")
     @patch.object(p, "request")
     @patch.object(p, "can_write", return_value=True)
