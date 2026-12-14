@@ -20,7 +20,7 @@ jobs:
       (github.event_name == 'workflow_dispatch' ||
        github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' ||
        github.event_name == 'issue_comment' && github.event.issue.pull_request &&
-       github.event.comment.user.id == 118531320 && github.event.issue.user.id == 118531320)
+       github.event.comment.user.id == github.event.issue.user.id)
     runs-on: ubuntu-latest
     outputs:
       number: ${{ steps.select.outputs.number }}
@@ -83,6 +83,7 @@ jobs:
       - id: review
         env:
           GH_TOKEN: ${{ github.token }}
+          B1_ORG_MEMBERS_TOKEN: ${{ secrets.B1_ORG_MEMBERS_TOKEN }}
           REVIEW_KEY: ${{ needs.target.outputs.mode == 'review' && secrets.DRESSCODE_PR_REVIEW_KEY || '' }}
           B1_MODE: ${{ needs.target.outputs.mode }}
           SIGNAL_SHA: ${{ github.event.workflow_run.head_sha }}

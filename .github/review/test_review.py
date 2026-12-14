@@ -14,6 +14,9 @@ def fixture():
 
 class Review(unittest.TestCase):
     def setUp(self):
+        env = patch.dict(os.environ, B1_ORG_MEMBERS_TOKEN="")
+        env.start()
+        self.addCleanup(env.stop)
         number = patch.object(p, "NUMBER", 42)
         number.start()
         self.addCleanup(number.stop)
@@ -83,7 +86,8 @@ class Review(unittest.TestCase):
 
     @patch.object(p, "can_write", return_value=True)
     @patch.object(p, "gh")
-    def test_only_maintainer_on_current_revision(self, gh, can_write):
+    def test_designated_maintainer_on_current_revision(self, gh, can_write):
+        gh.side_effect = lambda path: [] if path.startswith("/issues/") else gh.return_value
         row = dict(state="APPROVED", commit_id="abc", user=self.owner, submitted_at=self.later)
         gh.return_value = [row]
         self.assertTrue(p.approvals(fixture(), self.when))
@@ -98,6 +102,7 @@ class Review(unittest.TestCase):
     @patch.object(p, "can_write", return_value=True)
     @patch.object(p, "gh")
     def test_scoped_self_approval(self, gh, can_write):
+        gh.side_effect = lambda path: gh.return_value if path.startswith("/issues/") else []
         pr = fixture() | {"user": self.owner}
         row = dict(user=self.owner, body="/maintainer-approve", created_at=self.later, updated_at=self.later)
         gh.return_value = [row]
@@ -110,6 +115,47 @@ class Review(unittest.TestCase):
         gh.return_value = [row]
         can_write.return_value = False
         self.assertFalse(p.approvals(pr, self.when))
+
+    @patch.dict(os.environ, B1_ORG_MEMBERS_TOKEN="test")
+    @patch.object(p, "request")
+    @patch.object(p, "can_write", return_value=True)
+    @patch.object(p, "gh")
+    def test_org_owner_routes(self, gh, can_write, request):
+        user = dict(id=222, login="another-owner", type="User")
+        membership = dict(user=user, role="admin", state="active")
+        request.return_value = membership
+        comment = dict(user=user, body=p.COMMAND, created_at=self.later, updated_at=self.later)
+        comments, reviews = [comment], []
+        gh.side_effect = lambda path: comments if path.startswith("/issues/") else reviews
+        pr = fixture() | {"user": user}
+        self.assertTrue(p.approvals(pr, self.when))
+        request.assert_called_with("https://api.github.com/orgs/dress-code-team/memberships/another-owner", "test")
+        can_write.assert_called_with("another-owner")
+        other = fixture() | {"user": self.owner}
+        self.assertFalse(p.approvals(other, self.when))
+        for change in (dict(role="member"), dict(state="pending"), dict(user=self.owner)):
+            request.return_value = membership | change
+            self.assertFalse(p.approvals(pr, self.when))
+        request.return_value = membership
+        comments.clear()
+        review = dict(state="APPROVED", commit_id="abc", user=user, submitted_at=self.later)
+        reviews.append(review)
+        self.assertFalse(p.approvals(pr, self.when))
+        self.assertTrue(p.approvals(other, self.when))
+        reviews.append(review | dict(state="DISMISSED"))
+        self.assertFalse(p.approvals(other, self.when))
+        reviews.insert(0, review | dict(user=self.owner))
+        self.assertTrue(p.approvals(fixture(), self.when))
+
+    @patch.object(p, "request", side_effect=OSError())
+    def test_owner_lookup_fails_closed(self, request):
+        user = dict(id=222, login="another-owner", type="User")
+        self.assertFalse(p.maintainer(user))
+        request.assert_not_called()
+        with patch.dict(os.environ, B1_ORG_MEMBERS_TOKEN="test"):
+            self.assertFalse(p.maintainer(user))
+            self.assertTrue(p.maintainer(self.owner))
+            request.assert_called_once()
 
     @patch.object(p, "approvals", return_value=True)
     @patch.object(p, "gh")
