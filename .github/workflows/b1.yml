@@ -20,7 +20,11 @@ jobs:
       (github.event_name == 'workflow_dispatch' ||
        github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' ||
        github.event_name == 'issue_comment' && github.event.issue.pull_request &&
-       github.event.comment.user.id == 118531320 && github.event.issue.user.id == 118531320)
+       github.event.issue.state == 'open' && github.event.comment.user.type == 'User' &&
+       (github.event.comment.user.id == 118531320 || github.event.comment.user.id == 146416296 ||
+        github.event.comment.author_association == 'MEMBER' || github.event.comment.author_association == 'OWNER') &&
+       ((github.event.action != 'edited' && github.event.comment.body == '/maintainer-approve') ||
+        (github.event.action == 'edited' && github.event.changes.body.from == '/maintainer-approve')))
     runs-on: ubuntu-latest
     outputs:
       number: ${{ steps.select.outputs.number }}
@@ -83,6 +87,7 @@ jobs:
       - id: review
         env:
           GH_TOKEN: ${{ github.token }}
+          B1_ORG_MEMBERS_TOKEN: ${{ secrets.B1_ORG_MEMBERS_TOKEN }}
           REVIEW_KEY: ${{ needs.target.outputs.mode == 'review' && secrets.DRESSCODE_PR_REVIEW_KEY || '' }}
           B1_MODE: ${{ needs.target.outputs.mode }}
           SIGNAL_SHA: ${{ github.event.workflow_run.head_sha }}
@@ -93,17 +98,18 @@ jobs:
     if: needs.evaluate.outputs.sha != ''
     runs-on: ubuntu-latest
     timeout-minutes: 3
+    environment: b1-merge
     permissions:
-      contents: write
-      pull-requests: write
-      checks: read
-      statuses: read
+      contents: read
+      pull-requests: read
+    env:
+      NUMBER: ${{ needs.target.outputs.number }}
+      HEAD_SHA: ${{ needs.evaluate.outputs.sha }}
     steps:
-      - name: Squash only the approved revision under normal branch protection
+      - name: Check the approved revision and branch protection
+        id: eligibility
         env:
           GH_TOKEN: ${{ github.token }}
-          NUMBER: ${{ needs.target.outputs.number }}
-          HEAD_SHA: ${{ needs.evaluate.outputs.sha }}
         run: |
           state=$(gh pr view "$NUMBER" --repo "$GITHUB_REPOSITORY" --json headRefOid,baseRefName,reviewDecision,isDraft,state)
           jq -e --arg sha "$HEAD_SHA" '.headRefOid==$sha and .baseRefName=="main" and .reviewDecision!="CHANGES_REQUESTED" and .isDraft==false and .state=="OPEN"' <<<"$state" || exit 0
@@ -111,4 +117,21 @@ jobs:
           branch=$(gh api "repos/$GITHUB_REPOSITORY/branches/main")
           jq -e --arg ci "${GITHUB_REPOSITORY#*/}-ci" '
             .protection.required_status_checks.contexts | index($ci) != null and index("ai-review-gate") != null' <<<"$branch" || exit 0
-          gh pr merge "$NUMBER" --repo "$GITHUB_REPOSITORY" --auto --squash --match-head-commit "$HEAD_SHA"
+          echo "eligible=true" >> "$GITHUB_OUTPUT"
+      # A merge made with GITHUB_TOKEN would suppress Deploy's push event.
+      - name: Mint a backend-only installation token
+        if: steps.eligibility.outputs.eligible == 'true'
+        id: app
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.B1_MERGE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.B1_MERGE_APP_PRIVATE_KEY }}
+          owner: dress-code-team
+          repositories: backend
+          permission-contents: write
+          permission-pull-requests: write
+      - name: Squash only the approved revision under normal branch protection
+        if: steps.eligibility.outputs.eligible == 'true'
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+        run: gh pr merge "$NUMBER" --repo "$GITHUB_REPOSITORY" --auto --squash --match-head-commit "$HEAD_SHA"

@@ -164,6 +164,10 @@ aws s3 sync dist s3://<버킷> --exclude "assets/*" --cache-control "no-cache"
 | CloudFront 요금·WAF 지정 없음 | 종량제, WAF 끔 |
 | 인증서 검증 방식 언급 없음 | `tls-alpn-01` 실패(443 제한) 후 `http-01`로 발급 |
 
+### 재배포 `4b21ead` (2026-12-14 기록)
+- 버전: 백엔드 `4b21ead` (`IMAGE_TAG=4b21ead`)
+- 확인: Flyway `V8` 적용, health, Google 로그인, 이미지 생성, 컨테이너를 다시 만든 뒤 이미지 유지
+
 ## 생성 이미지 보관
 - 이미지는 EC2의 `api_storage` 볼륨에 있다. 컨테이너를 다시 만들어도 남지만 **RDS 백업에는 들어가지 않고**, 인스턴스(디스크)를 지우면 사라진다.
 - `docker compose down -v`와 `docker volume rm`은 이미지를 지운다. 쓰지 않는다.
@@ -184,7 +188,7 @@ aws s3 sync dist s3://<버킷> --exclude "assets/*" --cache-control "no-cache"
 복원은 새 RDS 인스턴스가 만들어지므로 `RDS_HOST`를 바꿔야 한다.
 
 ## 갱신과 되돌리기
-- 갱신: 8번의 이미지 전송 후 `.env`의 `IMAGE_TAG`를 바꾸고 `sudo docker compose up -d --no-build`
+- 갱신: 평소에는 [자동 배포](#자동-배포)를 쓴다. 손으로 할 때는 8번의 이미지 전송 후 `.env`의 `IMAGE_TAG`를 바꾸고 `API_IMAGE=`를 **비운 다음** `sudo docker compose up -d --no-build` (`API_IMAGE`에 값이 있으면 `IMAGE_TAG`는 무시된다)
 - `Caddyfile` 변경: 내용만 바뀌면 `up -d`는 Caddy 컨테이너를 다시 만들지 않으므로 복사한 뒤 검증하고 다시 읽힌다. 검증에 실패하면 재로드하지 않는다.
   ```bash
   # 내 컴퓨터의 백엔드 저장소
@@ -195,3 +199,108 @@ aws s3 sync dist s3://<버킷> --exclude "assets/*" --cache-control "no-cache"
   sudo docker compose exec caddy caddy reload --config /etc/caddy/Caddyfile
   ```
 - 되돌리기: `IMAGE_TAG`를 이전 값으로 바꾸고 같은 명령. **DB 마이그레이션은 되돌아가지 않으므로** 스키마가 바뀐 배포 전에는 RDS 스냅샷을 만든다.
+
+## 자동 배포
+`main`에 병합되면 `.github/workflows/deploy.yml`이 검증, 이미지 빌드, ECR 업로드, 서버 배포, health 확인을 차례로 실행한다. **저장소 변수 `DEPLOY_ENABLED`가 `true`일 때만** 동작한다. 배포로 API가 다시 시작되면 생성 중이던 이미지는 `INTERRUPTED`가 된다.
+
+문서만(`docs/`, `*.md`, `context` 서브모듈 포인터. `src/` 안은 제외) 바뀐 병합은 배포를 건너뛴다. 코드 병합 직후 문서가 병합돼도 코드 배포는 그대로 진행되고, 뒤에 **코드** 변경이 있으면 앞선 실행은 멈추고 새 실행이 함께 배포한다. `Run workflow`는 변경 종류와 관계없이 배포한다. `Run workflow`는 `main`에서 실행할 때만 배포한다.
+
+GitHub Actions는 OIDC로 AWS 역할을 받고, 서버에는 전용 SSM 문서(`deploy/cd/ssm-document.json`)로만 명령한다. 이 문서는 서버에 설치한 `deploy.sh`에 이미지 digest, 커밋 SHA, 설정 파일 해시만 넘긴다. SSH와 장기 AWS 키는 쓰지 않는다.
+
+### 서버에서 하는 일
+1. 잠금(`blocked`)이 있으면 중단한다.
+2. 서버의 `compose.yaml`·`Caddyfile`이 배포하는 커밋과 다르거나 `.env`에 값이 빠졌으면 API를 멈추기 전에 실패한다.
+3. 이미지를 받는다.
+4. 마이그레이션 파일이 바뀌었으면 API를 멈추고 RDS 수동 스냅샷을 만들어 Available까지 기다린다. 이전 이미지에 표시가 없는 첫 배포는 바뀐 것으로 본다.
+5. 기존 컨테이너를 끝낸 뒤 새 컨테이너를 시작한다(API는 한 인스턴스).
+6. health를 3분까지 확인한다.
+
+서버 상태는 `/var/lib/dresscode`(`deployed`, `blocked`, 직전 `.env`), 상세 로그는 `/var/log/dresscode`에 root 전용으로 남는다. 저장소가 공개이므로 Actions 로그에는 단계와 결과 코드만 출력한다.
+
+### 처음 한 번 준비
+**AWS (서울 리전)**
+1. ECR 비공개 저장소 `dresscode-backend`: 태그 변경 불가, 수명 주기는 최근 10개 보관.
+2. EC2 인스턴스 역할: 관리형 `AmazonSSMManagedInstanceCore`와 아래 정책.
+   ```json
+   {"Version": "2012-10-17", "Statement": [
+     {"Effect": "Allow", "Action": "ecr:GetAuthorizationToken", "Resource": "*"},
+     {"Effect": "Allow", "Action": ["ecr:BatchGetImage", "ecr:GetDownloadUrlForLayer", "ecr:BatchCheckLayerAvailability"],
+      "Resource": "arn:aws:ecr:ap-northeast-2:<계정 ID>:repository/dresscode-backend"},
+     {"Effect": "Allow", "Action": "rds:CreateDBSnapshot", "Resource": [
+       "arn:aws:rds:ap-northeast-2:<계정 ID>:db:dresscode-db",
+       "arn:aws:rds:ap-northeast-2:<계정 ID>:snapshot:dresscode-predeploy-*"]},
+     {"Effect": "Allow", "Action": "rds:DescribeDBSnapshots", "Resource": "*"}
+   ]}
+   ```
+3. 인스턴스 메타데이터: **IMDSv2 필수, hop limit 1**. 컨테이너가 인스턴스 역할을 쓰지 못하게 한다.
+4. IAM OIDC 공급자 `token.actions.githubusercontent.com`(대상 `sts.amazonaws.com`)이 없으면 만든다.
+5. 배포 역할의 신뢰 정책. 이 저장소는 `sub`에 불변 ID가 붙는다.
+   ```json
+   {"Version": "2012-10-17", "Statement": [{
+     "Effect": "Allow",
+     "Principal": {"Federated": "arn:aws:iam::<계정 ID>:oidc-provider/token.actions.githubusercontent.com"},
+     "Action": "sts:AssumeRoleWithWebIdentity",
+     "Condition": {"StringEquals": {
+       "token.actions.githubusercontent.com:aud": "sts.amazonaws.com",
+       "token.actions.githubusercontent.com:sub": "repo:dress-code-team@367300673/backend@1491012177:environment:production"
+     }}
+   }]}
+   ```
+6. 배포 역할의 권한.
+   ```json
+   {"Version": "2012-10-17", "Statement": [
+     {"Effect": "Allow", "Action": "ecr:GetAuthorizationToken", "Resource": "*"},
+     {"Effect": "Allow", "Action": ["ecr:BatchCheckLayerAvailability", "ecr:BatchGetImage", "ecr:GetDownloadUrlForLayer",
+       "ecr:InitiateLayerUpload", "ecr:UploadLayerPart", "ecr:CompleteLayerUpload", "ecr:PutImage", "ecr:DescribeImages"],
+      "Resource": "arn:aws:ecr:ap-northeast-2:<계정 ID>:repository/dresscode-backend"},
+     {"Effect": "Allow", "Action": "ssm:SendCommand", "Resource": [
+       "arn:aws:ssm:ap-northeast-2:<계정 ID>:document/dresscode-deploy",
+       "arn:aws:ec2:ap-northeast-2:<계정 ID>:instance/<인스턴스 ID>"]},
+     {"Effect": "Allow", "Action": "ssm:GetCommandInvocation", "Resource": "*"}
+   ]}
+   ```
+7. SSM 문서를 만든다(저장소 루트에서).
+   ```bash
+   aws ssm create-document --region ap-northeast-2 --name dresscode-deploy \
+     --document-type Command --document-format JSON --content file://deploy/cd/ssm-document.json
+   ```
+
+**서버**
+1. SSM Agent가 `3.3.2746.0` 이상인지 확인한다(`snap list amazon-ssm-agent`). 그보다 낮으면 문서의 `interpolationType`이 동작하지 않는다. AWS CLI v2(arm64)를 설치한다.
+2. 내 컴퓨터에서 파일을 보낸다.
+   ```bash
+   scp -i <키.pem> deploy/cd/deploy.sh deploy/cd/deploy.conf.example deploy/compose.yaml deploy/Caddyfile ubuntu@<Elastic IP>:
+   ```
+3. 서버에서 설치한다. `.env`는 그대로 둔다.
+   ```bash
+   sudo install -D -o root -g root -m 755 deploy.sh /opt/dresscode/deploy.sh
+   sudo install -D -o root -g root -m 600 deploy.conf.example /etc/dresscode/deploy.conf
+   sudo nano /etc/dresscode/deploy.conf
+   cp compose.yaml Caddyfile dresscode/
+   ```
+
+**GitHub (backend 저장소)**
+1. environment `production`: 배포 브랜치는 `main`만.
+2. environment 변수: `AWS_ROLE_ARN`, `AWS_REGION`(`ap-northeast-2`), `ECR_REPOSITORY`(`<계정 ID>.dkr.ecr.ap-northeast-2.amazonaws.com/dresscode-backend`), `EC2_INSTANCE_ID`, `SSM_DOCUMENT`(`dresscode-deploy`), `SITE_URL`(화면 주소, 끝의 `/` 없이).
+3. 위를 모두 확인한 뒤 **저장소 변수** `DEPLOY_ENABLED=true`를 만들고, Actions의 Deploy를 `Run workflow`로 한 번 실행한다. 끄려면 값을 지운다.
+
+### 설정 파일이나 서버 스크립트가 바뀔 때
+자동으로 복사하지 않는다. `compose.yaml`·`Caddyfile`이 바뀐 병합은 `CONFIG_MISMATCH`로 실패하므로, 서버에 복사한 뒤(`Caddyfile`은 아래 "갱신과 되돌리기"의 재로드까지) Deploy를 다시 실행한다. `deploy.sh`와 SSM 문서가 바뀌면 위 설치를 다시 한다.
+
+### 자동 배포가 실패했을 때
+| `RESULT` | 서버 상태 | 할 일 |
+| --- | --- | --- |
+| `PULL_FAILED`, `ENV_INVALID`, `CONFIG_MISMATCH`, `IMAGE_WITHOUT_MIGRATION_LABEL`, `NO_RUNNING_API` | 건드리지 않음 | 원인을 고치고 다시 실행 |
+| `STOP_FAILED`, `SNAPSHOT_FAILED` | 기존 API를 다시 켬 (`restart_old_failed`가 있으면 직접 확인) | 권한·스냅샷 상태 확인 후 다시 실행 |
+| `ROLLED_BACK` | 이전 이미지로 동작 중 | 서버 로그로 원인을 찾아 수정 병합 |
+| `ROLLBACK_FAILED` | 확인 필요, 잠금 | 로그 확인 후 수동 복구 |
+| `MIGRATION_DEPLOY_FAILED` | **API 중지**, 잠금. 되돌리거나 복원하지 않음 | 아래 절차 |
+| `BLOCKED` | 이전 실패의 잠금이 남음 | 복구 후 잠금 해제 |
+
+자동 배포는 이미 떠 있는 서버를 갱신하는 용도다. `api` 컨테이너가 없으면(새 서버, `docker compose down` 뒤) `NO_RUNNING_API`로 끝나므로 먼저 손으로 올린다.
+
+`MIGRATION_DEPLOY_FAILED`이면 `/var/lib/dresscode/blocked`의 로그와 스냅샷 이름을 확인하고, RDS의 `flyway_schema_history`로 어디까지 적용됐는지 본다. 그다음 사람이 정한다.
+- DB가 그대로이거나 이전 앱과 호환되면: `.env`의 `API_IMAGE`를 `/var/lib/dresscode/env.previous`의 값으로 되돌리고(값이 없었다면 비우고) `sudo docker compose up -d --no-build`
+- DB를 되돌려야 하면: 스냅샷을 새 RDS 인스턴스로 복원하고 `.env`의 `RDS_HOST`, `deploy.conf`의 `RDS_INSTANCE_ID`, 인스턴스 역할의 DB ARN을 바꾼 뒤 이전 이미지를 켠다. 스냅샷 이후의 데이터는 없어진다.
+
+복구를 확인한 뒤 `sudo rm /var/lib/dresscode/blocked`. 배포 전 스냅샷은 자동으로 지우지 않으므로 개수와 요금을 가끔 확인한다. 💰

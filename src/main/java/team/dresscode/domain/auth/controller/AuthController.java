@@ -19,14 +19,17 @@ import team.dresscode.domain.auth.controller.dto.RefreshRequest;
 import team.dresscode.domain.auth.controller.dto.TokenResponse;
 import team.dresscode.domain.auth.service.AuthService;
 import team.dresscode.domain.auth.service.InvalidTokenException;
+import team.dresscode.domain.design.service.LatestBaseDesign;
 
 @RestController
 @RequestMapping("/auth")
 class AuthController {
     private final AuthService auth;
+    private final LatestBaseDesign baseDesign;
 
-    AuthController(AuthService auth) {
+    AuthController(AuthService auth, LatestBaseDesign baseDesign) {
         this.auth = auth;
+        this.baseDesign = baseDesign;
     }
 
     @PostMapping("/google")
@@ -34,10 +37,9 @@ class AuthController {
         try {
             var login = auth.loginWithGoogle(request.code(), request.redirectUri());
             var user = login.user();
-            // hasBaseDesign: 기본 시안 테이블(디자인 도메인)이 생기면 조회로 바꾼다.
             return ApiResponse.ok("로그인에 성공했습니다.", new LoginResponse(
                     login.tokens().accessToken(), login.tokens().refreshToken(), user.isNew(),
-                    new LoginResponse.User(user.id(), user.nickname()), false));
+                    new LoginResponse.User(user.id(), user.nickname()), baseDesign.existsForUser(user.id())));
         } catch (InvalidTokenException e) {
             throw new ApiException(ErrorCode.AUTH4001);
         }
