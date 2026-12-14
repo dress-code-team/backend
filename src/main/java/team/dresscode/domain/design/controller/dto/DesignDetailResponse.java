@@ -10,7 +10,9 @@ import team.dresscode.domain.design.repository.DesignUsage;
 import team.dresscode.domain.design.service.DesignDetail;
 
 public record DesignDetailResponse(Long designId, DesignKind kind,
-        @Schema(types = {"string", "null"}, description = "기본 이미지(CURATED)는 null") DesignUsage usage,
+        // enum으로 두면 문서의 허용 값에 null이 빠져, 문자열로 적고 값은 설명에 둔다.
+        @Schema(types = {"string", "null"}, implementation = String.class,
+                description = "BASE 또는 FITTING. 기본 이미지(CURATED)는 null") DesignUsage usage,
         @Schema(types = {"string", "null"}, description = "빌더 입력은 null") String imageUrl,
         @Schema(types = {"integer", "null"}, format = "int64",
                 description = "생성된 이미지를 만든 빌더 입력의 ID. 생성된 이미지가 아니면 null") Long inputDesignId,
