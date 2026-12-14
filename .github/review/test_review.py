@@ -124,11 +124,13 @@ class Review(unittest.TestCase):
         user = dict(id=146416296, login="mins2269", type="User")
         comment = dict(user=user, body=p.COMMAND, created_at=self.later, updated_at=self.later)
         reviews = []
-        gh.side_effect = lambda path: [comment] if path.startswith("/issues/") else reviews
+        comments = [comment]
+        gh.side_effect = lambda path: comments if path.startswith("/issues/") else reviews
         own = fixture() | {"user": user}
         self.assertTrue(p.approvals(own, self.when))
         can_write.assert_called_with("mins2269")
-        self.assertFalse(p.approvals(fixture(), self.when))
+        self.assertTrue(p.approvals(fixture(), self.when))
+        comments.clear()
         reviews.append(dict(user=user, state="APPROVED", commit_id="abc", submitted_at=self.later))
         self.assertTrue(p.approvals(fixture(), self.when))
         can_write.return_value = False
@@ -136,6 +138,25 @@ class Review(unittest.TestCase):
         self.assertFalse(p.approvals(fixture(), self.when))
         for change in (dict(id=self.owner["id"]), dict(login="other"), dict(type="Bot")):
             self.assertFalse(p.maintainer(user | change))
+
+    @patch.object(p, "can_write", return_value=True)
+    @patch.object(p, "gh")
+    def test_non_author_command(self, gh, can_write):
+        pr = fixture() | {"user": dict(id=76786838, login="ljh8450", type="User")}
+        valid = dict(user=self.owner, body=p.COMMAND, created_at=self.later, updated_at=self.later)
+        comments = [valid | dict(user=dict(id=99, login="outsider", type="User")),
+                    valid | dict(updated_at="edited"), valid | dict(body=p.COMMAND + " more"),
+                    valid | dict(created_at=self.when, updated_at=self.when)]
+        gh.side_effect = lambda path: comments if path.startswith("/issues/") else []
+        self.assertFalse(p.approvals(pr, self.when))
+        comments.append(valid)
+        self.assertTrue(p.approvals(pr, self.when))
+        can_write.assert_called_with(self.owner["login"])
+        can_write.return_value = False
+        self.assertFalse(p.approvals(pr, self.when))
+        can_write.return_value = True
+        comments.pop()
+        self.assertFalse(p.approvals(pr, self.when))
 
     @patch.dict(os.environ, B1_ORG_MEMBERS_TOKEN="test")
     @patch.object(p, "request")
@@ -153,7 +174,7 @@ class Review(unittest.TestCase):
         request.assert_called_with("https://api.github.com/orgs/dress-code-team/memberships/another-owner", "test")
         can_write.assert_called_with("another-owner")
         other = fixture() | {"user": self.owner}
-        self.assertFalse(p.approvals(other, self.when))
+        self.assertTrue(p.approvals(other, self.when))
         for change in (dict(role="member"), dict(state="pending"), dict(user=self.owner)):
             request.return_value = membership | change
             self.assertFalse(p.approvals(pr, self.when))

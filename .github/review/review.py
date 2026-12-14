@@ -281,16 +281,15 @@ def history(route):
 
 def approvals(pr, after):
     author = pr["user"]
-    # Only the PR author can use the comment route. Other maintainers can review any PR.
+    # Recheck the commenter's current authority independently of PR authorship.
     for row in history(f"/issues/{NUMBER}/comments?since={quote(after)}"):
         user = row.get("user") or {}
-        if (user.get("id") == author.get("id") and user.get("login") == author.get("login")
-                and (row.get("body") or "").strip() == COMMAND
-                and row["created_at"] == row["updated_at"] and row["created_at"] > after):
-            if maintainer(user) and can_write(user["login"]):
-                return True
-            break
+        if ((row.get("body") or "").strip() == COMMAND
+                and row["created_at"] == row["updated_at"] and row["created_at"] > after
+                and maintainer(user) and can_write(user["login"])):
+            return True
 
+    # GitHub lists PR reviews in chronological order across pages.
     latest = {}
     for row in history(f"{PR}/reviews?"):
         user = row.get("user") or {}
@@ -366,8 +365,9 @@ def run_review(pr, sha):
             if os.getenv("B1_ORG_MEMBERS_TOKEN"):
                 approvers += " 또는 dress-code-team 조직 소유자 한 명"
             summary += (f"\n\n최종 승인 가능 계정은 {approvers}입니다. 이 결과 게시 후 "
-                        f"본인 PR은 대화 탭에 새 댓글로 `{COMMAND}`만 입력하고, "
-                        "다른 사람의 PR은 Files changed에서 Approve하면 최종 승인됩니다.")
+                        f"PR 작성자와 관계없이 대화 탭에 새 댓글로 `{COMMAND}`만 입력하면 B1이 승인됩니다. "
+                        "다른 사람의 PR은 Files changed에서 Approve로도 승인할 수 있습니다. "
+                        "댓글은 GitHub의 필수 리뷰 수에 포함되지 않습니다.")
             conclusion, title = "action_required", "최종 승인 대기 · " + title
         if validate(gh(PR)) != sha:
             raise ValueError("Stale report")
