@@ -75,7 +75,7 @@ public class FittingRepository {
     public Optional<PhotoFile> photo(long owner, long mediaId) {
         return db.query("""
                 SELECT storage_key, mime_type FROM fitting_photos
-                WHERE user_id = ? AND media_id = ? AND fitting_id IS NOT NULL
+                WHERE user_id = ? AND media_id = ?
                 """, (rs, row) -> new PhotoFile(rs.getString("storage_key"), rs.getString("mime_type")),
                 owner, mediaId).stream().findFirst();
     }
