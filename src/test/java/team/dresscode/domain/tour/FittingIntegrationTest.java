@@ -18,11 +18,15 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.context.WebApplicationContext;
 import team.dresscode.common.storage.ImageStorage;
+import team.dresscode.domain.tour.repository.FittingCleanupRepository;
+import team.dresscode.domain.tour.service.FittingFileCleanup;
 import tools.jackson.databind.ObjectMapper;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.*;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.*;
 import static org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
@@ -143,6 +147,20 @@ class FittingIntegrationTest {
         mvc.perform(get("/me/fittings").with(stranger)).andExpect(jsonPath("$.data.fittings").isEmpty());
         mvc.perform(get("/fittings/{id}", ids.getFirst()).with(stranger))
                 .andExpect(status().isNotFound()).andExpect(jsonPath("$.code").value("TOUR404"));
+
+        long id = ids.getFirst();
+        edit(id, """
+                {"shopName":" 수정 ","tagIds":[11,22]}
+                """).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.shopName").value("수정"))
+                .andExpect(jsonPath("$.data.matchPercent").value(50))
+                .andExpect(jsonPath("$.data.matchedCount").value(1))
+                .andExpect(jsonPath("$.data.comparedCount").value(2));
+        edit(id, "{\"rating\":5}").andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.matchPercent").value(50));
+        edit(id, "{\"tagIds\":[]}").andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.matchPercent").value(org.hamcrest.Matchers.nullValue()))
+                .andExpect(jsonPath("$.data.comparedCount").value(0));
     }
 
     @Test
@@ -228,7 +246,10 @@ class FittingIntegrationTest {
             .andExpect(jsonPath("$.paths['/me/fittings'].post.responses['401']").exists())
             .andExpect(jsonPath("$.paths['/me/fittings'].post.responses['404']").exists())
             .andExpect(jsonPath("$.components.schemas.CreateFittingRequest.properties.shopName.maxLength").value(100))
+            .andExpect(jsonPath("$.components.schemas.CreateFittingRequest.properties.rating.type").value("integer"))
             .andExpect(jsonPath("$.components.schemas.CreateFittingRequest.properties.freeText.maxLength").value(100))
+            .andExpect(jsonPath("$.components.schemas.CreateFittingRequest.properties.likedText.description").isNotEmpty())
+            .andExpect(jsonPath("$.components.schemas.CreateFittingRequest.properties.dislikedText.description").isNotEmpty())
             .andExpect(jsonPath("$.components.schemas.CreateFittingRequest.properties.likedText.maxLength").value(2000))
             .andExpect(jsonPath("$.components.schemas.CreateFittingRequest.properties.dislikedText.maxLength").value(2000));
         for (var field : List.of("FittingSummary.imageUrl", "FittingSummary.matchPercent",
@@ -254,6 +275,32 @@ class FittingIntegrationTest {
         }
         assertThat(db.queryForObject("SELECT next_fitting_no FROM users WHERE user_id = ?", Long.class, owner))
                 .isEqualTo(1L);
+    }
+
+    @Test
+    void createStoresEmptyAndWhitespaceOnlyReviewsAsNull() throws Exception {
+        long id = saveRecord("""
+                {"shopName":"샵","rating":4,"likedText":"","dislikedText":" \\t\\n　"}
+                """);
+        assertThat(db.queryForMap("SELECT liked_text, disliked_text FROM fitting_records WHERE fitting_id = ?", id))
+                .containsEntry("liked_text", null).containsEntry("disliked_text", null);
+    }
+
+    @Test
+    void patchClearsOnlyProvidedBlankReviewsAndKeepsNonblankTextVerbatim() throws Exception {
+        long id = saveRecord("""
+                {"shopName":"샵","rating":4,"likedText":"진주","dislikedText":" 무게 "}
+                """);
+        String select = "SELECT liked_text, disliked_text FROM fitting_records WHERE fitting_id = ?";
+        edit(id, """
+                {"likedText":" \\t　"}
+                """).andExpect(status().isOk());
+        assertThat(db.queryForMap(select, id)).containsEntry("liked_text", null).containsEntry("disliked_text", " 무게 ");
+
+        edit(id, """
+                {"likedText":" 레이스 ","dislikedText":""}
+                """).andExpect(status().isOk());
+        assertThat(db.queryForMap(select, id)).containsEntry("liked_text", " 레이스 ").containsEntry("disliked_text", null);
     }
 
     @Test
@@ -355,6 +402,205 @@ class FittingIntegrationTest {
         }
         create("{\"shopName\":\"샵\",\"rating\":4,\"photoMediaIds\":[" + own + "]}")
             .andExpect(status().isCreated()).andExpect(jsonPath("$.data.sequenceNo").value(1));
+    }
+
+    private long saveRecord(String body) throws Exception {
+        return json.readTree(create(body).andExpect(status().isCreated()).andReturn().getResponse()
+                .getContentAsByteArray()).get("data").get("fittingId").asLong();
+    }
+
+    private ResultActions edit(long id, String body) throws Exception {
+        return mvc.perform(patch("/fittings/{id}", id).with(user(Long.toString(owner))).with(csrf())
+                .contentType(MediaType.APPLICATION_JSON).content(body));
+    }
+
+    private ResultActions remove(long id) throws Exception {
+        return mvc.perform(delete("/fittings/{id}", id).with(user(Long.toString(owner))).with(csrf()));
+    }
+
+    private List<Long> photos(long id) {
+        return db.queryForList("SELECT media_id FROM fitting_photos WHERE fitting_id = ?", Long.class, id);
+    }
+
+    @Test
+    void patchPreservesOmittedFieldsAndRejectsInvalidReplacements() throws Exception {
+        long old = photo(owner), fresh = photo(owner), foreign = photo(other), taken = photo(owner);
+        long ref = design(owner, "GENERATED", "FITTING");
+        long first = saveRecord("""
+                {"shopName":"가","rating":2,"tagIds":[11],"likedText":"진주","designId":%d,"photoMediaIds":[%d]}
+                """.formatted(ref, old));
+        long second = saveRecord("""
+                {"shopName":"나","rating":4,"photoMediaIds":[%d]}
+                """.formatted(taken));
+        edit(first, "{\"rating\":5}").andExpect(status().isOk())
+                .andExpect(jsonPath("$.message").value("드레스 기록을 수정했습니다."))
+                .andExpect(jsonPath("$.data.length()").value(7))
+                .andExpect(jsonPath("$.data.fittingId").value(first))
+                .andExpect(jsonPath("$.data.name").value("1번 드레스"))
+                .andExpect(jsonPath("$.data.shopName").value("가"))
+                .andExpect(jsonPath("$.data.rating").value(5))
+                .andExpect(jsonPath("$.data.matchPercent").value(org.hamcrest.Matchers.nullValue()))
+                .andExpect(jsonPath("$.data.matchedCount").value(0))
+                .andExpect(jsonPath("$.data.comparedCount").value(0));
+        assertThat(db.queryForList("SELECT fitting_id FROM fitting_records WHERE user_id=? ORDER BY rating DESC",
+                Long.class, owner)).containsExactly(first, second);
+        for (long invalid : List.of(foreign, taken, fresh)) {
+            edit(first, """
+                    {"shopName":"변경","photoMediaIds":[%d,%d]}
+                    """.formatted(fresh, invalid)).andExpect(status().isBadRequest());
+        }
+        assertThat(db.queryForMap("SELECT * FROM fitting_records WHERE fitting_id=?", first))
+                .containsEntry("dress_no", 1L).containsEntry("shop_name", "가")
+                .containsEntry("liked_text", "진주").containsEntry("reference_design_id", ref);
+        assertThat(photos(first)).containsExactly(old);
+        assertThat(photos(second)).containsExactly(taken);
+        assertThat(db.queryForObject("SELECT fitting_id FROM fitting_photos WHERE media_id=?", Long.class, fresh)).isNull();
+        edit(first, """
+                {"photoMediaIds":[%d,%d],"tagIds":[21],"shopName":" 샵 ","freeText":" 진주 ","likedText":null}
+                """.formatted(old, fresh)).andExpect(status().isOk());
+        assertThat(photos(first)).containsExactlyInAnyOrder(old, fresh);
+        assertThat(db.queryForMap("SELECT * FROM fitting_records WHERE fitting_id=?", first))
+                .containsEntry("shop_name", "샵").containsEntry("free_text", "진주").containsEntry("liked_text", null);
+        assertThat(db.queryForList("SELECT tag_id FROM fitting_tags WHERE fitting_id=?", Long.class, first))
+                .containsExactly(21L);
+        edit(first, """
+                {"photoMediaIds":[],"tagIds":[],"designId":null}
+                """).andExpect(status().isOk());
+        assertThat(photos(first)).isEmpty();
+        assertThat(db.queryForList("SELECT * FROM fitting_tags WHERE fitting_id=?", first)).isEmpty();
+        assertThat(db.queryForList("SELECT * FROM dress_designs WHERE design_id=?", ref)).isEmpty();
+    }
+
+    @Test
+    void mutationContractAndAccessChecks() throws Exception {
+        long id = saveRecord("{\"shopName\":\"가\",\"rating\":2}");
+        for (String body : List.of("{}", "{\"rating\":null}", "{\"rating\":3.5}", "{\"rating\":6}",
+                "{\"shopName\":null}", "{\"shopName\":\" \"}", "{\"tagIds\":[11,12]}", "{\"photoMediaIds\":null}",
+                "{\"freeText\":\"" + "😀".repeat(101) + "\"}")) {
+            edit(id, body).andExpect(status().isBadRequest());
+        }
+        edit(id, "{\"rating\":4.5}").andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value("별점은 1부터 5까지의 정수로 입력해 주세요."));
+        edit(id, "{\"photoMediaIds\":[null]}").andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value("사진 ID를 입력해 주세요."));
+        edit(id, "{\"designId\":" + design(owner, "GENERATED", "BASE") + "}")
+                .andExpect(status().isNotFound()).andExpect(jsonPath("$.code").value("DESIGN404"));
+        for (var request : List.of(patch("/fittings/" + id).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"rating\":5}"), delete("/fittings/" + id))) {
+            mvc.perform(request.with(csrf())).andExpect(status().isUnauthorized());
+            mvc.perform(request.with(user(Long.toString(other)))).andExpect(status().isNotFound())
+                    .andExpect(jsonPath("$.code").value("TOUR404"));
+        }
+        assertThat(db.queryForObject("SELECT rating FROM fitting_records WHERE fitting_id=?", Integer.class, id)).isEqualTo(2);
+        MockMvcBuilders.webAppContextSetup(context).build().perform(get("/v3/api-docs"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.info.version").isNotEmpty())
+                .andExpect(jsonPath("$.paths['/fittings/{fittingId}'].patch.responses['200'].content").exists())
+                .andExpect(jsonPath("$.paths['/fittings/{fittingId}'].patch.responses['400']").exists())
+                .andExpect(jsonPath("$.paths['/fittings/{fittingId}'].patch.responses['401']").exists())
+                .andExpect(jsonPath("$.paths['/fittings/{fittingId}'].delete.responses['404']").exists())
+                .andExpect(jsonPath("$.paths['/fittings/{fittingId}'].delete.responses['200'].content").exists())
+                .andExpect(jsonPath("$.components.schemas.FittingUpdated.properties.length()").value(7))
+                .andExpect(jsonPath("$.components.schemas.FittingUpdated.properties.matchPercent.type",
+                        org.hamcrest.Matchers.hasItem("null")))
+                .andExpect(jsonPath("$.components.schemas.UpdateFittingRequest.properties.freeText.maxLength").value(100))
+                .andExpect(jsonPath("$.components.schemas.UpdateFittingRequest.properties.likedText.description").isNotEmpty())
+                .andExpect(jsonPath("$.components.schemas.UpdateFittingRequest.properties.dislikedText.description").isNotEmpty())
+                .andExpect(jsonPath("$.components.schemas.UpdateFittingRequest.properties.rating.type").value("integer"))
+                .andExpect(jsonPath("$.components.schemas.UpdateFittingRequest.properties.rating.maximum").value(5));
+    }
+
+    @Test
+    @Transactional
+    void cleanupKeepsSharedImageUntilTheLastFittingIsDeleted() throws Exception {
+        long firstDesign = design(owner, "GENERATED", "FITTING");
+        long secondDesign = design(owner, "GENERATED", "FITTING");
+        String key = "designs/" + UUID.randomUUID() + ".png";
+        db.update("UPDATE dress_designs SET image_key = ? WHERE design_id IN (?, ?)", key, firstDesign, secondDesign);
+        long first = saveRecord("""
+                {"shopName":"가","rating":4,"designId":%d}
+                """.formatted(firstDesign));
+        long second = saveRecord("""
+                {"shopName":"나","rating":5,"designId":%d}
+                """.formatted(secondDesign));
+        var files = mock(ImageStorage.class);
+        when(files.tryDelete(key)).thenReturn(true);
+        var cleanup = new FittingFileCleanup(new FittingCleanupRepository(db), files);
+        String queued = "SELECT cleanup_id FROM fitting_file_cleanup WHERE storage_key = ?";
+
+        remove(first).andExpect(status().isOk());
+        assertThat(db.queryForList(queued, Long.class, key)).hasSize(1);
+        cleanup.runBatch();
+        verify(files, never()).tryDelete(key);
+        assertThat(db.queryForList(queued, Long.class, key)).isEmpty();
+        mvc.perform(get("/fittings/{id}", second).with(user(Long.toString(owner))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.designId").value(secondDesign))
+                .andExpect(jsonPath("$.data.imageUrl").value(storage.urlOf(key)));
+
+        remove(second).andExpect(status().isOk());
+        cleanup.runBatch();
+        verify(files).tryDelete(key);
+        assertThat(db.queryForList(queued, Long.class, key)).isEmpty();
+    }
+
+    @Test
+    void deleteCascadesOnlyTheOwnedFittingAndRetriesFailedFileCleanup() throws Exception {
+        long input = design(owner, "BUILDER_INPUT", "FITTING");
+        long ref = design(owner, "GENERATED", "FITTING");
+        long base = design(owner, "GENERATED", "BASE");
+        long media = photo(owner);
+        String key = db.queryForObject("SELECT storage_key FROM fitting_photos WHERE media_id=?", String.class, media);
+        String shared = "designs/" + UUID.randomUUID() + ".png";
+        db.update("UPDATE dress_designs SET image_key=? WHERE design_id IN (?,?)", shared, ref, base);
+        db.update("""
+                INSERT INTO image_generation_jobs(user_id,input_design_id,result_design_id,request_key,status)
+                VALUES (?,?,?,'test','SUCCEEDED')
+                """, owner, input, ref);
+        long id = saveRecord("""
+                {"shopName":"가","rating":2,"tagIds":[11],"designId":%d,"photoMediaIds":[%d]}
+                """.formatted(ref, media));
+        long otherRecord = saveRecord("{\"shopName\":\"나\",\"rating\":3}");
+        remove(id).andExpect(status().isOk())
+                .andExpect(jsonPath("$.message").value("드레스 기록을 삭제했습니다."))
+                .andExpect(jsonPath("$.data").value(org.hamcrest.Matchers.nullValue()));
+        remove(id).andExpect(status().isNotFound());
+        edit(id, "{\"rating\":4}").andExpect(status().isNotFound());
+        assertThat(photos(id)).isEmpty();
+        assertThat(db.queryForList("SELECT * FROM fitting_tags WHERE fitting_id=?", id)).isEmpty();
+        assertThat(db.queryForList("SELECT * FROM image_generation_jobs WHERE result_design_id=?", ref)).isEmpty();
+        assertThat(db.queryForList("SELECT design_id FROM dress_designs WHERE user_id=?", Long.class, owner))
+                .containsExactlyInAnyOrder(input, base);
+        var failingStorage = mock(ImageStorage.class);
+        when(failingStorage.tryDelete(key)).thenReturn(false, true);
+        var tasks = new FittingCleanupRepository(db);
+        var cleanup = new FittingFileCleanup(tasks, failingStorage);
+        cleanup.runBatch();
+        verify(failingStorage, never()).tryDelete(shared);
+        assertThat(db.update("UPDATE fitting_file_cleanup SET retry_at=NOW(6) WHERE storage_key=?", key)).isOne();
+        cleanup.runBatch();
+        verify(failingStorage, times(2)).tryDelete(key);
+        assertThat(db.queryForList("SELECT * FROM fitting_file_cleanup WHERE storage_key=?", key)).isEmpty();
+        remove(otherRecord).andExpect(status().isOk()).andExpect(jsonPath("$.data").value(org.hamcrest.Matchers.nullValue()));
+    }
+
+    @Test
+    void ratingChangeReordersListAndDeletedRecordDisappearsFromDetailAndList() throws Exception {
+        long first = saveRecord("{\"shopName\":\"가\",\"rating\":2}");
+        long second = saveRecord("{\"shopName\":\"나\",\"rating\":4}");
+        var auth = user(Long.toString(owner));
+        mvc.perform(get("/me/fittings").with(auth)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.fittings[0].fittingId").value(second));
+        edit(first, "{\"rating\":5}").andExpect(status().isOk());
+        mvc.perform(get("/me/fittings").with(auth)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.fittings[0].fittingId").value(first));
+        mvc.perform(get("/fittings/" + first).with(auth)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.rank").value(1));
+        remove(first).andExpect(status().isOk());
+        mvc.perform(get("/fittings/" + first).with(auth)).andExpect(status().isNotFound());
+        mvc.perform(get("/me/fittings").with(auth)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.fittings.length()").value(1))
+                .andExpect(jsonPath("$.data.fittings[0].fittingId").value(second));
     }
 
     @Test
