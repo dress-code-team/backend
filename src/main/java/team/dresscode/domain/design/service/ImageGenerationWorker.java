@@ -101,6 +101,8 @@ public class ImageGenerationWorker implements ApplicationRunner {
      */
     private boolean succeed(long userId, Long jobId, String imageKey) {
         if (!members.hold(userId)) {
+            // 회원이 없으면 그 회원의 작업 행도 없다. image_generation_jobs.user_id는 users에 ON DELETE CASCADE(V7)라
+            // 탈퇴 트랜잭션이 작업을 함께 지웠으므로 FAILED로 바꿀 대상이 없다. 결과 파일은 호출한 쪽에서 지운다.
             return false;
         }
         var job = jobs.findById(jobId).orElse(null);
