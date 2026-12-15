@@ -22,6 +22,11 @@ public class FittingCleanupRepository {
                 """, (rs, n) -> new FileTask(rs.getLong(1), rs.getString(2)));
     }
 
+    public void enqueue(List<String> keys) {
+        db.batchUpdate("INSERT INTO fitting_file_cleanup(storage_key) VALUES (?)",
+                keys.stream().map(key -> new Object[] {key}).toList());
+    }
+
     // 피팅은 파일 키 대신 fitting_records.reference_design_id로 dress_designs.design_id를 참조한다
     // (V3 외래 키, V5 열 이름 변경). 파일 키는 V7의 dress_designs.image_key에 있다.
     // 다른 피팅이나 기본 시안이 같은 파일을 쓸 수 있으므로 회원이나 디자인 ID로 범위를 좁히지 않는다.
