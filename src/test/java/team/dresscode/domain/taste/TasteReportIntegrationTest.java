@@ -31,6 +31,7 @@ import tools.jackson.databind.ObjectMapper;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.awaitility.Awaitility.await;
+import static org.hamcrest.Matchers.nullValue;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.*;
 import static org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
@@ -111,6 +112,99 @@ class TasteReportIntegrationTest {
 
     private ResultActions submit() throws Exception {
         return mvc.perform(post("/taste-reports").with(user(Long.toString(owner))).with(csrf()));
+    }
+
+    private ResultActions read(Object id) throws Exception {
+        return mvc.perform(get("/taste-reports/{id}", id).with(user(Long.toString(owner))));
+    }
+
+    @Test
+    void latestKeepsPreviousSuccessUntilAnotherAnalysisSucceeds() throws Exception {
+        read("latest").andExpect(status().isOk()).andExpect(jsonPath("$.code").value("COMMON200"))
+                .andExpect(jsonPath("$.data").value(nullValue()));
+        fitting(REVIEW);
+        long first = accepted();
+        finished(first, "SUCCEEDED");
+        read(first).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("SUCCEEDED"))
+                .andExpect(jsonPath("$.data.recordCount").value(1))
+                .andExpect(jsonPath("$.data.result.likedTags[0]").value("비즈"))
+                .andExpect(jsonPath("$.data.result.dislikedTags").isArray())
+                .andExpect(jsonPath("$.data.result.translations[0].original").value(REVIEW))
+                .andExpect(jsonPath("$.data.result.translations[0].term").value("비즈 장식"))
+                .andExpect(jsonPath("$.data.result.requestSentence").value("비즈 장식이 있는 드레스를 보여 주세요."));
+
+        long next = reports.insert(owner, 2);
+        for (String state : List.of("PENDING", "RUNNING", "FAILED")) {
+            if (state.equals("RUNNING")) {
+                reports.start(next);
+            } else if (state.equals("FAILED")) {
+                reports.fail(next);
+            }
+            read(next).andExpect(status().isOk()).andExpect(jsonPath("$.data.status").value(state))
+                    .andExpect(jsonPath("$.data.recordCount").value(2))
+                    .andExpect(jsonPath("$.data.result").value(nullValue()));
+            read("latest").andExpect(status().isOk()).andExpect(jsonPath("$.data.reportId").value(first))
+                    .andExpect(jsonPath("$.data.result.translations[0].original").value(REVIEW));
+        }
+
+        quote = "";
+        long retry = accepted();
+        finished(retry, "SUCCEEDED");
+        read("latest").andExpect(status().isOk()).andExpect(jsonPath("$.data.reportId").value(retry))
+                .andExpect(jsonPath("$.data.result.requestSentence").value("여러 스타일을 비교해 보고 싶어요."));
+    }
+
+    @Test
+    void readsRequireLoginAndHideOtherMembersReports() throws Exception {
+        for (String id : List.of("latest", "1")) {
+            mvc.perform(get("/taste-reports/{id}", id)).andExpect(status().isUnauthorized())
+                    .andExpect(jsonPath("$.code").value("AUTH401"));
+        }
+        read("invalid").andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("COMMON400"));
+        fitting(REVIEW);
+        long first = accepted();
+        finished(first, "SUCCEEDED");
+        String subject = UUID.randomUUID().toString();
+        db.update("INSERT INTO users(auth_subject, nickname) VALUES (?, '다른 회원')", subject);
+        long other = db.queryForObject("SELECT user_id FROM users WHERE auth_subject = ?", Long.class, subject);
+        try {
+            var account = user(Long.toString(other));
+            mvc.perform(get("/taste-reports/latest").with(account)).andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data").value(nullValue()));
+            for (long id : List.of(first, -1L)) {
+                mvc.perform(get("/taste-reports/{id}", id).with(account)).andExpect(status().isNotFound())
+                        .andExpect(jsonPath("$.code").value("TASTE404")).andExpect(jsonPath("$.data").value(nullValue()));
+            }
+        } finally {
+            db.update("DELETE FROM users WHERE user_id = ?", other);
+        }
+    }
+
+    @Test
+    void documentsReportQueriesAndResults() throws Exception {
+        var docs = MockMvcBuilders.webAppContextSetup(context).build().perform(get("/v3/api-docs"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.info.version").value(context.getEnvironment()
+                        .getProperty("api.docs.revision", "working-tree")))
+                .andExpect(jsonPath("$.components.schemas.ReportView.properties.reportId.format").value("int64"))
+                .andExpect(jsonPath("$.components.schemas.ReportView.properties.status.enum.length()").value(4))
+                .andExpect(jsonPath("$.components.schemas.ReportView.properties.recordCount.type").value("integer"))
+                .andExpect(jsonPath("$.components.schemas.ReportView.properties.result['$ref']").value("#/components/schemas/Result"))
+                .andExpect(jsonPath("$.components.schemas.Result.properties.likedTags.items.type").value("string"))
+                .andExpect(jsonPath("$.components.schemas.Result.properties.dislikedTags.items.type").value("string"))
+                .andExpect(jsonPath("$.components.schemas.Result.properties.translations.items['$ref']")
+                        .value("#/components/schemas/Translation"))
+                .andExpect(jsonPath("$.components.schemas.Translation.properties.original.type").value("string"))
+                .andExpect(jsonPath("$.components.schemas.Translation.properties.term.type").value("string"))
+                .andExpect(jsonPath("$.components.schemas.Result.properties.requestSentence.type").value("string"));
+        for (String id : List.of("latest", "{reportId}")) {
+            String path = "$.paths['/taste-reports/" + id + "'].get";
+            docs.andExpect(jsonPath(path + ".responses['200'].content").exists())
+                    .andExpect(jsonPath(path + ".responses['401'].content").exists());
+        }
+        docs.andExpect(jsonPath("$.paths['/taste-reports/{reportId}'].get.responses['404'].content").exists())
+                .andExpect(jsonPath("$.paths['/taste-reports/{reportId}'].get.responses['400'].content").exists());
     }
 
     private long accepted() throws Exception {

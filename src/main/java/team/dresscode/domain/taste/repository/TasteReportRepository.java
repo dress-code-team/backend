@@ -4,8 +4,10 @@ import java.sql.Statement;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Optional;
 
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.RowMapper;
 import org.springframework.jdbc.support.GeneratedKeyHolder;
 import org.springframework.stereotype.Repository;
 
@@ -20,6 +22,26 @@ public class TasteReportRepository {
     public record Fitting(int rating, String likedText, String dislikedText, List<String> tags) {}
     public record Hall(String mood, String size) {}
     public record Input(List<Fitting> fittings, Hall hall) {}
+    public record ReportRow(long id, String status, int count, String resultJson) {}
+
+    private static final RowMapper<ReportRow> REPORT = (rs, row) -> new ReportRow(
+            rs.getLong("report_id"), rs.getString("status"), rs.getInt("record_count"), rs.getString("result_json"));
+
+    public Optional<ReportRow> latestSuccess(long owner) {
+        // 회원별 분석은 한 번에 하나만 실행하므로 성공본의 접수 순서와 완료 순서가 같다.
+        return db.query("""
+                SELECT report_id, status, record_count, result_json FROM taste_reports
+                WHERE user_id = ? AND status = 'SUCCEEDED'
+                ORDER BY report_id DESC LIMIT 1
+                """, REPORT, owner).stream().findFirst();
+    }
+
+    public Optional<ReportRow> findOwned(long owner, long id) {
+        return db.query("""
+                SELECT report_id, status, record_count, result_json FROM taste_reports
+                WHERE user_id = ? AND report_id = ?
+                """, REPORT, owner, id).stream().findFirst();
+    }
 
     public boolean lockUser(long userId) {
         return !db.queryForList("SELECT user_id FROM users WHERE user_id = ? FOR UPDATE", Long.class, userId).isEmpty();
