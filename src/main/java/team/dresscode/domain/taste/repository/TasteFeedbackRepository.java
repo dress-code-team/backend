@@ -14,8 +14,9 @@ public class TasteFeedbackRepository {
     public record Feedback(long feedbackId, long designId, String imageKey, Preference preference, Instant createdAt) {
     }
 
-    /** 태그 하나가 받은 좋아요 수와 싫어요 수. */
-    public record TagCount(String categoryCode, long tagId, int likeCount, int dislikeCount) {
+    /** 태그 하나가 받은 좋아요 수와 싫어요 수. lastLikedMicros는 마지막으로 좋아요를 누른 시각이고 좋아요가 없으면 0이다. */
+    public record TagCount(String categoryCode, long tagId, int likeCount, int dislikeCount,
+            long lastLikedMicros) {
     }
 
     private final JdbcTemplate db;
@@ -66,18 +67,20 @@ public class TasteFeedbackRepository {
                 Long.class, userId, name, name);
     }
 
-    /** 내가 평가한 이미지들의 태그별 좋아요 수와 싫어요 수. 평가가 없는 태그는 나오지 않는다. */
+    /** 내가 평가한 이미지들의 태그별 좋아요 수와 싫어요 수, 마지막으로 좋아요를 누른 시각(없으면 0). 평가가 없는 태그는 나오지 않는다. */
     public List<TagCount> countByTag(long userId) {
         return db.query("""
                 SELECT tag.category_code, tag.tag_id,
                        SUM(feedback.preference = 'LIKE') AS like_count,
-                       SUM(feedback.preference = 'DISLIKE') AS dislike_count
+                       SUM(feedback.preference = 'DISLIKE') AS dislike_count,
+                       COALESCE(MAX(CASE WHEN feedback.preference = 'LIKE'
+                           THEN CAST(UNIX_TIMESTAMP(feedback.updated_at) * 1000000 AS SIGNED) END), 0) AS last_liked_micros
                 FROM taste_feedback feedback
                 JOIN design_tags tag ON tag.design_id = feedback.design_id
                 WHERE feedback.user_id = ?
                 GROUP BY tag.category_code, tag.tag_id
                 """, (rs, row) -> new TagCount(rs.getString("category_code"), rs.getLong("tag_id"),
-                        rs.getInt("like_count"), rs.getInt("dislike_count")), userId);
+                        rs.getInt("like_count"), rs.getInt("dislike_count"), rs.getLong("last_liked_micros")), userId);
     }
 
     private static final String SELECT_FEEDBACK = """

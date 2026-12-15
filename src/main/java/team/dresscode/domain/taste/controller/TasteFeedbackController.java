@@ -79,8 +79,9 @@ public class TasteFeedbackController {
     /** 내 취향 확인 화면을 열 때 이 결과로 선택지를 미리 채운다. */
     @GetMapping("/summary")
     @Operation(summary = "취향 탐색 결과 조회",
-            description = "좋아요, 싫어요를 분류별로 모은다. 분류마다 (좋아요 수 - 싫어요 수)가 1 이상이면서 혼자 가장 높은 태그가 "
-                    + "suggestedTagId이고, 동점이거나 없으면 null이다. 저장하지 않고 호출할 때 계산한다.")
+            description = "좋아요, 싫어요를 분류별로 모은다. 분류마다 (좋아요 수 - 싫어요 수)가 1 이상이면서 가장 높은 태그가 "
+                    + "suggestedTagId이다. 동점이면 그중 가장 최근에 좋아요를 누른 태그이고, 모두 0 이하면 null이다. "
+                    + "저장하지 않고 호출할 때 계산한다.")
     @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "200",
             description = "COMMON200. 평가가 하나도 없으면 feedbackCount가 0이고 모든 분류의 suggestedTagId가 null",
             useReturnTypeSchema = true)
