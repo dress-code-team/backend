@@ -36,6 +36,9 @@ public class WithdrawalService {
             if (!users.lock(userId)) {
                 throw new ApiException(ErrorCode.AUTH4012);
             }
+            // 피팅 기록·사진은 users를 가리키는 FK에 cascade가 없어(V5:26, V5:36) 회원보다 먼저 지운다.
+            // 나머지(세션 V4, 홀 V6, 생성 작업 V7:19, 디자인 V8:5, 취향 평가 V12, 취향 리포트 V15)는
+            // ON DELETE CASCADE라 users 삭제 때 DB가 함께 지운다.
             fittings.deleteAll(userId, designImages.keys(userId));
             users.delete(userId);
         });
