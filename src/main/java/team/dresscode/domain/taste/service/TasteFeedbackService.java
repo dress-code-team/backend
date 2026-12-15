@@ -73,8 +73,9 @@ public class TasteFeedbackService {
     }
 
     /**
-     * 분류마다 (좋아요 수 - 싫어요 수)가 1 이상이면서 혼자 가장 높은 태그를 미리 채울 태그로 고른다.
-     * 가장 높은 태그가 둘 이상이거나 모두 0 이하면 고르지 않는다. 저장하지 않고 호출할 때 계산한다.
+     * 분류마다 (좋아요 수 - 싫어요 수)가 1 이상이면서 가장 높은 태그를 미리 채울 태그로 고른다.
+     * 가장 높은 태그가 둘 이상이면 그중 가장 최근에 좋아요를 누른 태그를 고르고, 모두 0 이하면 고르지 않는다.
+     * 탐색 이미지는 태그가 서로 겹치지 않게 나와서 동점이 흔하다. 저장하지 않고 호출할 때 계산한다.
      */
     @Transactional(readOnly = true)
     public TasteSummary summarize(long userId) {
@@ -92,10 +93,17 @@ public class TasteFeedbackService {
                         .thenComparing(TagCount::likeCount, Comparator.reverseOrder())
                         .thenComparing(TagCount::tagId))
                 .toList();
+        // 목록은 점수, 좋아요 수, 태그 ID 순이라 시각까지 같으면 앞에 있는 태그가 남는다.
         Long suggested = null;
-        if (!inCategory.isEmpty() && score(inCategory.get(0)) > 0
-                && (inCategory.size() == 1 || score(inCategory.get(1)) < score(inCategory.get(0)))) {
-            suggested = inCategory.get(0).tagId();
+        if (!inCategory.isEmpty() && score(inCategory.get(0)) > 0) {
+            int highest = score(inCategory.get(0));
+            var latest = inCategory.get(0);
+            for (var count : inCategory) {
+                if (score(count) == highest && count.lastLikedMicros() > latest.lastLikedMicros()) {
+                    latest = count;
+                }
+            }
+            suggested = latest.tagId();
         }
         var tags = inCategory.stream()
                 .map(count -> new TasteSummary.Tag(count.tagId(),
