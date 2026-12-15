@@ -14,6 +14,8 @@ import team.dresscode.domain.design.repository.DressDesign;
 import team.dresscode.domain.design.repository.DressDesignRepository;
 import team.dresscode.domain.design.repository.ImageGenerationJobRepository;
 import team.dresscode.domain.design.repository.JobStatus;
+import team.dresscode.domain.member.service.MemberLock;
+import team.dresscode.domain.tour.service.FittingFileCleanup;
 
 /**
  * 접수된 작업을 뒤에서 처리한다.
@@ -25,6 +27,9 @@ public class ImageGenerationWorker implements ApplicationRunner {
     private static final String FOLDER = "designs";
     private static final int FAIL_ATTEMPTS = 3;
 
+    private record Started(long userId, String prompt) {
+    }
+
     private final ImageGenerationJobRepository jobs;
     private final DressDesignRepository designs;
     private final StyleTagReader styleTags;
@@ -32,9 +37,12 @@ public class ImageGenerationWorker implements ApplicationRunner {
     private final ImageGenerator generator;
     private final ImageStorage storage;
     private final TransactionTemplate transaction;
+    private final MemberLock members;
+    private final FittingFileCleanup cleanup;
 
     ImageGenerationWorker(ImageGenerationJobRepository jobs, DressDesignRepository designs, StyleTagReader styleTags,
-            DressPromptBuilder prompts, ImageGenerator generator, ImageStorage storage, TransactionTemplate transaction) {
+            DressPromptBuilder prompts, ImageGenerator generator, ImageStorage storage, TransactionTemplate transaction,
+            MemberLock members, FittingFileCleanup cleanup) {
         this.jobs = jobs;
         this.designs = designs;
         this.styleTags = styleTags;
@@ -42,23 +50,25 @@ public class ImageGenerationWorker implements ApplicationRunner {
         this.generator = generator;
         this.storage = storage;
         this.transaction = transaction;
+        this.members = members;
+        this.cleanup = cleanup;
     }
 
     public void process(Long jobId) {
         try {
-            var prompt = transaction.execute(status -> start(jobId));
-            if (prompt == null) {
+            var started = transaction.execute(status -> start(jobId));
+            if (started == null) {
                 return;
             }
-            var image = generator.generate(prompt);
+            var image = generator.generate(started.prompt());
             var imageKey = storage.save(FOLDER, image.extension(), image.content());
             var recorded = false;
             try {
-                recorded = Boolean.TRUE.equals(transaction.execute(status -> succeed(jobId, imageKey)));
+                recorded = Boolean.TRUE.equals(transaction.execute(status -> succeed(started.userId(), jobId, imageKey)));
             } finally {
-                // 결과를 남기지 못했으면 아무도 가리키지 않는 파일이 되므로 지운다.
+                // 결과를 남기지 못했으면 아무도 가리키지 않는 파일이 되므로 지운다. 못 지우면 대기열에 남긴다.
                 if (!recorded) {
-                    storage.delete(imageKey);
+                    cleanup.deleteOrEnqueue(imageKey);
                 }
             }
         } catch (ImageGenerationException e) {
@@ -70,8 +80,8 @@ public class ImageGenerationWorker implements ApplicationRunner {
         }
     }
 
-    /** 대기 중인 작업만 시작한다. 시작했으면 프롬프트를, 아니면 null을 돌려준다. */
-    private String start(Long jobId) {
+    /** 대기 중인 작업만 시작한다. 시작하지 않았으면 null을 돌려준다. */
+    private Started start(Long jobId) {
         var job = jobs.findById(jobId).orElse(null);
         if (job == null || job.getStatus() != JobStatus.PENDING) {
             return null;
@@ -82,14 +92,19 @@ public class ImageGenerationWorker implements ApplicationRunner {
                 .filter(Objects::nonNull)
                 .toList();
         job.start();
-        return prompts.build(tags, input.getFreeText());
+        return new Started(job.getUserId(), prompts.build(tags, input.getFreeText()));
     }
 
     /**
      * 결과 디자인을 만들고 작업을 성공으로 바꾸는 일을 한 번에 한다.
-     * 그 사이 작업이 지워졌거나 이미 실패로 끝났으면 아무것도 남기지 않고 false를 돌려준다.
+     * 그 사이 회원이 탈퇴했거나 작업이 지워졌거나 이미 실패로 끝났으면 아무것도 남기지 않고 false를 돌려준다.
      */
-    private boolean succeed(Long jobId, String imageKey) {
+    private boolean succeed(long userId, Long jobId, String imageKey) {
+        if (!members.hold(userId)) {
+            // 회원이 없으면 그 회원의 작업 행도 없다. image_generation_jobs.user_id는 users에 ON DELETE CASCADE(V7)라
+            // 탈퇴 트랜잭션이 작업을 함께 지웠으므로 FAILED로 바꿀 대상이 없다. 결과 파일은 호출한 쪽에서 지운다.
+            return false;
+        }
         var job = jobs.findById(jobId).orElse(null);
         if (job == null || job.getStatus() != JobStatus.RUNNING) {
             return false;
