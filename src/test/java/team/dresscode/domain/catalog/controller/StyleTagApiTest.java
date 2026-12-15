@@ -102,6 +102,16 @@ class StyleTagApiTest {
     }
 
     @Test
+    void seededTagsAllHaveDescriptions() throws Exception {
+        var categories = categories("/style-tags");
+        var seeded = categories.valueStream().flatMap(category -> category.get("tags").valueStream())
+                .filter(tag -> tag.get("tagId").asLong() < FIRST).toList();
+        assertThat(seeded).hasSize(28)
+                .allSatisfy(tag -> assertThat(tag.get("description").asString()).isNotBlank().hasSizeLessThanOrEqualTo(40));
+        assertThat(seeded.get(0).get("description").asString()).isEqualTo("허리에서 아래로 자연스럽게 퍼져요");
+    }
+
+    @Test
     void filtersByCategory() throws Exception {
         var material = categories("/style-tags?categoryCode=MATERIAL");
         assertThat(material.size()).isEqualTo(1);
