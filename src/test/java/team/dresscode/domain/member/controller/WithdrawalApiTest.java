@@ -81,6 +81,8 @@ class WithdrawalApiTest {
     void setUp() {
         mvc = MockMvcBuilders.webAppContextSetup(context).apply(springSecurity()).build();
         when(generator.generate(anyString())).thenReturn(new GeneratedImage(new byte[] {'R'}, "webp"));
+        // 다른 테스트 클래스가 남긴 대기열이 대기열 건수 확인에 섞이지 않게 한다.
+        db.update("DELETE FROM fitting_file_cleanup");
     }
 
     @AfterEach
