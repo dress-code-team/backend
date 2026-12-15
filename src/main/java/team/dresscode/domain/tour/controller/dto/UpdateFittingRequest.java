@@ -33,11 +33,11 @@ public class UpdateFittingRequest {
     public String freeText;
 
     @CodePointLength(max = 2000, message = "좋았던 점은 2000자 이내로 입력해 주세요.")
-    @Schema(maxLength = 2000, types = {"string", "null"})
+    @Schema(maxLength = 2000, types = {"string", "null"}, description = "빈 문자열이나 공백만 입력하면 평가를 지웁니다.")
     public String likedText;
 
     @CodePointLength(max = 2000, message = "싫었던 점은 2000자 이내로 입력해 주세요.")
-    @Schema(maxLength = 2000, types = {"string", "null"})
+    @Schema(maxLength = 2000, types = {"string", "null"}, description = "빈 문자열이나 공백만 입력하면 평가를 지웁니다.")
     public String dislikedText;
 
     @Schema(types = {"integer", "null"}, format = "int64")
@@ -57,12 +57,12 @@ public class UpdateFittingRequest {
 
     public void setLikedText(String value) {
         likedProvided = true;
-        likedText = value;
+        likedText = value == null || value.isBlank() ? null : value;
     }
 
     public void setDislikedText(String value) {
         dislikedProvided = true;
-        dislikedText = value;
+        dislikedText = value == null || value.isBlank() ? null : value;
     }
 
     public void setDesignId(Long value) {

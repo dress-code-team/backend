@@ -246,6 +246,8 @@ class FittingIntegrationTest {
             .andExpect(jsonPath("$.paths['/me/fittings'].post.responses['404']").exists())
             .andExpect(jsonPath("$.components.schemas.CreateFittingRequest.properties.shopName.maxLength").value(100))
             .andExpect(jsonPath("$.components.schemas.CreateFittingRequest.properties.freeText.maxLength").value(100))
+            .andExpect(jsonPath("$.components.schemas.CreateFittingRequest.properties.likedText.description").isNotEmpty())
+            .andExpect(jsonPath("$.components.schemas.CreateFittingRequest.properties.dislikedText.description").isNotEmpty())
             .andExpect(jsonPath("$.components.schemas.CreateFittingRequest.properties.likedText.maxLength").value(2000))
             .andExpect(jsonPath("$.components.schemas.CreateFittingRequest.properties.dislikedText.maxLength").value(2000));
         for (var field : List.of("FittingSummary.imageUrl", "FittingSummary.matchPercent",
@@ -271,6 +273,32 @@ class FittingIntegrationTest {
         }
         assertThat(db.queryForObject("SELECT next_fitting_no FROM users WHERE user_id = ?", Long.class, owner))
                 .isEqualTo(1L);
+    }
+
+    @Test
+    void createStoresEmptyAndWhitespaceOnlyReviewsAsNull() throws Exception {
+        long id = saveRecord("""
+                {"shopName":"샵","rating":4,"likedText":"","dislikedText":" \\t\\n　"}
+                """);
+        assertThat(db.queryForMap("SELECT liked_text, disliked_text FROM fitting_records WHERE fitting_id = ?", id))
+                .containsEntry("liked_text", null).containsEntry("disliked_text", null);
+    }
+
+    @Test
+    void patchClearsOnlyProvidedBlankReviewsAndKeepsNonblankTextVerbatim() throws Exception {
+        long id = saveRecord("""
+                {"shopName":"샵","rating":4,"likedText":"진주","dislikedText":" 무게 "}
+                """);
+        String select = "SELECT liked_text, disliked_text FROM fitting_records WHERE fitting_id = ?";
+        edit(id, """
+                {"likedText":" \\t　"}
+                """).andExpect(status().isOk());
+        assertThat(db.queryForMap(select, id)).containsEntry("liked_text", null).containsEntry("disliked_text", " 무게 ");
+
+        edit(id, """
+                {"likedText":" 레이스 ","dislikedText":""}
+                """).andExpect(status().isOk());
+        assertThat(db.queryForMap(select, id)).containsEntry("liked_text", " 레이스 ").containsEntry("disliked_text", null);
     }
 
     @Test
@@ -473,6 +501,8 @@ class FittingIntegrationTest {
                 .andExpect(jsonPath("$.components.schemas.FittingUpdated.properties.matchPercent.type",
                         org.hamcrest.Matchers.hasItem("null")))
                 .andExpect(jsonPath("$.components.schemas.UpdateFittingRequest.properties.freeText.maxLength").value(100))
+                .andExpect(jsonPath("$.components.schemas.UpdateFittingRequest.properties.likedText.description").isNotEmpty())
+                .andExpect(jsonPath("$.components.schemas.UpdateFittingRequest.properties.dislikedText.description").isNotEmpty())
                 .andExpect(jsonPath("$.components.schemas.UpdateFittingRequest.properties.rating.maximum").value(5));
     }
 

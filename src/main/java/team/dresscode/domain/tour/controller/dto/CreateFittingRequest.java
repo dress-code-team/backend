@@ -20,9 +20,9 @@ public record CreateFittingRequest(
         @Digits(integer = 1, fraction = 0, message = "별점은 1부터 5까지의 정수로 입력해 주세요.")
         @Schema(type = "integer", minimum = "1", maximum = "5") BigDecimal rating,
         @CodePointLength(max = REVIEW_TEXT_LIMIT, message = "좋았던 점은 {max}자 이내로 입력해 주세요.")
-        @Schema(maxLength = REVIEW_TEXT_LIMIT) String likedText,
+        @Schema(maxLength = REVIEW_TEXT_LIMIT, description = "빈 문자열이나 공백만 입력하면 null로 저장합니다.") String likedText,
         @CodePointLength(max = REVIEW_TEXT_LIMIT, message = "싫었던 점은 {max}자 이내로 입력해 주세요.")
-        @Schema(maxLength = REVIEW_TEXT_LIMIT) String dislikedText,
+        @Schema(maxLength = REVIEW_TEXT_LIMIT, description = "빈 문자열이나 공백만 입력하면 null로 저장합니다.") String dislikedText,
         Long designId,
         List<@NotNull(message = "사진 ID를 입력해 주세요.") @Positive(message = "사진 ID는 양수여야 합니다.") Long> photoMediaIds) {
     private static final int SHOP_NAME_LIMIT = 100;
@@ -32,5 +32,7 @@ public record CreateFittingRequest(
     public CreateFittingRequest {
         shopName = shopName == null ? null : shopName.strip();
         freeText = freeText == null || freeText.isBlank() ? null : freeText.strip();
+        likedText = likedText == null || likedText.isBlank() ? null : likedText;
+        dislikedText = dislikedText == null || dislikedText.isBlank() ? null : dislikedText;
     }
 }
