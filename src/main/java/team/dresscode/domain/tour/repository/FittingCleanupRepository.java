@@ -25,6 +25,10 @@ public class FittingCleanupRepository {
     }
 
     public void enqueue(List<String> keys) {
+        if (keys.isEmpty()) {
+            // 지울 파일이 없는 회원도 있다. 빈 배치를 DB 드라이버에 맡기지 않는다.
+            return;
+        }
         db.batchUpdate("INSERT INTO fitting_file_cleanup(storage_key) VALUES (?)",
                 keys.stream().map(key -> new Object[] {key}).toList());
     }

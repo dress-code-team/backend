@@ -203,6 +203,21 @@ class WithdrawalApiTest {
         assertThat(curatedImages()).isEqualTo(curated);
     }
 
+    /** 사진도 디자인 파일도 없는 회원도 탈퇴할 수 있다. 지울 파일이 없으면 대기열에도 넣지 않는다. */
+    @Test
+    void memberWithoutAnyFilesCanWithdraw() throws Exception {
+        var subject = UUID.randomUUID().toString();
+        db.update("INSERT INTO users (auth_subject, nickname) VALUES (?, '빈회원')", subject);
+        long id = db.queryForObject("SELECT user_id FROM users WHERE auth_subject = ?", Long.class, subject);
+        members.add(id);
+        var token = "Bearer " + accessTokens.issue(id, null);
+
+        withdraw(token).andExpect(status().isOk()).andExpect(jsonPath("$.code").value("COMMON200"));
+
+        assertThat(db.queryForObject("SELECT COUNT(*) FROM users WHERE user_id = ?", Integer.class, id)).isZero();
+        assertThat(db.queryForObject("SELECT COUNT(*) FROM fitting_file_cleanup", Integer.class)).isZero();
+    }
+
     @Test
     void rejectsTokenOfWithdrawnMember() throws Exception {
         var leaving = member();
