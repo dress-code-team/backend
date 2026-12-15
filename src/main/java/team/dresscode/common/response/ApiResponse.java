@@ -19,7 +19,11 @@ public record ApiResponse<T>(boolean success, String code, String message, T dat
     }
 
     public static <T> ApiResponse<T> accepted(T data) {
-        return new ApiResponse<>(true, "COMMON202", "요청을 접수했습니다.", data);
+        return accepted("요청을 접수했습니다.", data);
+    }
+
+    public static <T> ApiResponse<T> accepted(String message, T data) {
+        return new ApiResponse<>(true, "COMMON202", message, data);
     }
 
     public static ApiResponse<Void> error(String code, String message) {
