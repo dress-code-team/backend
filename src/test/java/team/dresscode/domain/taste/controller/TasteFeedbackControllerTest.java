@@ -223,9 +223,9 @@ class TasteFeedbackControllerTest {
     @Test
     void summarySuggestsTheTagWithTheHighestLikeMinusDislike() throws Exception {
         // SILHOUETTE: A라인 좋아요 2, 벨라인 좋아요 1·싫어요 1 → A라인
-        // MATERIAL: 실크 좋아요 1, 새틴 좋아요 1 → 동점이라 null
+        // MATERIAL: 실크 좋아요 1, 새틴 좋아요 1 → 동점이라 더 최근에 좋아요를 누른 새틴
         // NECKLINE: 하트넥 싫어요 2 → 좋아요가 없어 null
-        // SHOULDER: 오프숄더 좋아요 2·싫어요 1(1점), 끈 좋아요 1(1점) → 동점이라 null
+        // SHOULDER: 오프숄더 좋아요 2·싫어요 1(1점), 끈 좋아요 1(1점) → 동점이라 더 최근에 좋아요를 누른 끈
         // WAIST: 하이 좋아요 1·싫어요 1(0점) → null
         // EMBELLISHMENT: 평가한 이미지에 없음
         long a = curated(Map.of("SILHOUETTE", 11, "MATERIAL", 21, "SHOULDER", 41, "WAIST", 51));
@@ -238,6 +238,9 @@ class TasteFeedbackControllerTest {
         save(user, c, "\"LIKE\"");
         save(user, d, "\"DISLIKE\"");
         save(user, e, "\"DISLIKE\"");
+        pressedMinutesAgo(a, 5);
+        pressedMinutesAgo(b, 4);
+        pressedMinutesAgo(c, 3);
         // 다른 사용자의 평가는 섞이지 않는다.
         save(other, d, "\"LIKE\"");
         save(other, e, "\"LIKE\"");
@@ -246,7 +249,7 @@ class TasteFeedbackControllerTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.feedbackCount").value(5))
                 .andExpect(jsonPath("$.data.categories[*].suggestedTagId").value(
-                        contains(11, null, null, null, null, null)))
+                        contains(11, 22, null, 43, null, null)))
                 .andExpect(jsonPath("$.data.categories[0].tags[*].tagId").value(contains(11, 12)))
                 .andExpect(jsonPath("$.data.categories[0].tags[0].label").value("A라인"))
                 .andExpect(jsonPath("$.data.categories[0].tags[0].likeCount").value(2))
@@ -260,15 +263,46 @@ class TasteFeedbackControllerTest {
                 .andExpect(jsonPath("$.data.categories[4].tags[0].tagId").value(51))
                 .andExpect(jsonPath("$.data.categories[5].tags", hasSize(0)));
 
-        // 싫어요를 좋아요로 바꾸면 그 이미지의 평가 한 건만 바뀐다.
+        // 싫어요를 좋아요로 바꾸면 그 이미지의 평가 한 건만 바뀐다. A라인과 벨라인이 2점 동점이 되고 방금 누른 벨라인을 고른다.
         save(user, d, "\"LIKE\"").andExpect(status().isOk());
         getAs(user, "/feedbacks/summary")
                 .andExpect(jsonPath("$.data.feedbackCount").value(5))
-                .andExpect(jsonPath("$.data.categories[0].suggestedTagId").value(nullValue()))
+                .andExpect(jsonPath("$.data.categories[0].suggestedTagId").value(12))
                 .andExpect(jsonPath("$.data.categories[0].tags[1].likeCount").value(2))
                 .andExpect(jsonPath("$.data.categories[0].tags[1].dislikeCount").value(0))
                 .andExpect(jsonPath("$.data.categories[3].suggestedTagId").value(41))
                 .andExpect(jsonPath("$.data.categories[4].suggestedTagId").value(51));
+    }
+
+    @Test
+    void summaryBreaksTiesByTheMostRecentLike() throws Exception {
+        long first = curated(Map.of("SILHOUETTE", 11, "MATERIAL", 21));
+        long second = curated(Map.of("SILHOUETTE", 12, "MATERIAL", 22));
+        long third = curated(Map.of("SILHOUETTE", 13, "MATERIAL", 22));
+        save(user, first, "\"LIKE\"");
+        save(user, second, "\"LIKE\"");
+        save(user, third, "\"DISLIKE\"");
+        pressedMinutesAgo(first, 1);
+        pressedMinutesAgo(second, 3);
+        pressedMinutesAgo(third, 0);
+
+        // SILHOUETTE: A라인과 벨라인이 1점 동점 → 더 최근에 좋아요를 누른 A라인. 싫어요는 최근이어도 세지 않는다.
+        // MATERIAL: 실크 1점, 새틴 0점 → 실크
+        getAs(user, "/feedbacks/summary")
+                .andExpect(jsonPath("$.data.categories[0].suggestedTagId").value(11))
+                .andExpect(jsonPath("$.data.categories[1].suggestedTagId").value(21));
+
+        // 벨라인 이미지를 다시 좋아요로 누르면 그쪽이 더 최근이 된다.
+        save(user, second, "\"LIKE\"").andExpect(status().isOk());
+        getAs(user, "/feedbacks/summary")
+                .andExpect(jsonPath("$.data.categories[0].suggestedTagId").value(12));
+
+        // 좋아요가 하나도 없으면 고르지 않는다.
+        save(user, first, "\"DISLIKE\"");
+        save(user, second, "\"DISLIKE\"");
+        getAs(user, "/feedbacks/summary")
+                .andExpect(jsonPath("$.data.categories[*].suggestedTagId").value(
+                        contains(nullValue(), nullValue(), nullValue(), nullValue(), nullValue(), nullValue())));
     }
 
     @Test
