@@ -15,6 +15,7 @@ import team.dresscode.domain.design.repository.DressDesignRepository;
 import team.dresscode.domain.design.repository.ImageGenerationJobRepository;
 import team.dresscode.domain.design.repository.JobStatus;
 import team.dresscode.domain.member.service.MemberLock;
+import team.dresscode.domain.tour.service.FittingFileCleanup;
 
 /**
  * 접수된 작업을 뒤에서 처리한다.
@@ -37,10 +38,11 @@ public class ImageGenerationWorker implements ApplicationRunner {
     private final ImageStorage storage;
     private final TransactionTemplate transaction;
     private final MemberLock members;
+    private final FittingFileCleanup cleanup;
 
     ImageGenerationWorker(ImageGenerationJobRepository jobs, DressDesignRepository designs, StyleTagReader styleTags,
             DressPromptBuilder prompts, ImageGenerator generator, ImageStorage storage, TransactionTemplate transaction,
-            MemberLock members) {
+            MemberLock members, FittingFileCleanup cleanup) {
         this.jobs = jobs;
         this.designs = designs;
         this.styleTags = styleTags;
@@ -49,6 +51,7 @@ public class ImageGenerationWorker implements ApplicationRunner {
         this.storage = storage;
         this.transaction = transaction;
         this.members = members;
+        this.cleanup = cleanup;
     }
 
     public void process(Long jobId) {
@@ -63,9 +66,9 @@ public class ImageGenerationWorker implements ApplicationRunner {
             try {
                 recorded = Boolean.TRUE.equals(transaction.execute(status -> succeed(started.userId(), jobId, imageKey)));
             } finally {
-                // 결과를 남기지 못했으면 아무도 가리키지 않는 파일이 되므로 지운다.
+                // 결과를 남기지 못했으면 아무도 가리키지 않는 파일이 되므로 지운다. 못 지우면 대기열에 남긴다.
                 if (!recorded) {
-                    storage.delete(imageKey);
+                    cleanup.deleteOrEnqueue(imageKey);
                 }
             }
         } catch (ImageGenerationException e) {

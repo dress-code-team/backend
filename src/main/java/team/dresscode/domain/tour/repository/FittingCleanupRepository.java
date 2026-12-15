@@ -4,6 +4,8 @@ import java.util.List;
 
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.annotation.Transactional;
 
 @Repository
 public class FittingCleanupRepository {
@@ -25,6 +27,12 @@ public class FittingCleanupRepository {
     public void enqueue(List<String> keys) {
         db.batchUpdate("INSERT INTO fitting_file_cleanup(storage_key) VALUES (?)",
                 keys.stream().map(key -> new Object[] {key}).toList());
+    }
+
+    /** 호출한 쪽의 트랜잭션과 상관없이 바로 커밋한다. 롤백된 트랜잭션 뒤에도 키가 남아야 한다. */
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public void enqueueInNewTransaction(String key) {
+        enqueue(List.of(key));
     }
 
     // 피팅은 파일 키 대신 fitting_records.reference_design_id로 dress_designs.design_id를 참조한다

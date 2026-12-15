@@ -9,9 +9,11 @@ import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import team.dresscode.common.response.ApiException;
+import team.dresscode.common.response.ErrorCode;
 import team.dresscode.domain.design.repository.DesignUsage;
 import team.dresscode.domain.design.repository.DressDesign;
 import team.dresscode.domain.design.repository.DressDesignRepository;
+import team.dresscode.domain.member.service.MemberLock;
 
 @Service
 public class DesignService {
@@ -19,15 +21,20 @@ public class DesignService {
 
     private final DressDesignRepository designs;
     private final StyleTagReader styleTags;
+    private final MemberLock members;
 
-    public DesignService(DressDesignRepository designs, StyleTagReader styleTags) {
+    public DesignService(DressDesignRepository designs, StyleTagReader styleTags, MemberLock members) {
         this.designs = designs;
         this.styleTags = styleTags;
+        this.members = members;
     }
 
-    /** 빌더에서 고른 속성과 기타 글을 저장한다. */
+    /** 빌더에서 고른 속성과 기타 글을 저장한다. 탈퇴가 먼저 끝났으면 저장하지 않고 401 AUTH4012를 낸다. */
     @Transactional
     public DesignResult saveBuilderInput(Long userId, DesignUsage usage, List<Long> tagIds, String freeText) {
+        if (!members.hold(userId)) {
+            throw new ApiException(ErrorCode.AUTH4012);
+        }
         var text = freeText == null || freeText.isBlank() ? null : freeText.strip();
         // 이모지처럼 두 칸을 차지하는 글자도 한 글자로 센다.
         if (text != null && text.codePointCount(0, text.length()) > MAX_FREE_TEXT_LENGTH) {
