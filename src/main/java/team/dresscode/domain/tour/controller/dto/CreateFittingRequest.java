@@ -18,7 +18,7 @@ public record CreateFittingRequest(
         @Min(value = 1, message = "별점은 1부터 5까지의 정수로 입력해 주세요.")
         @Max(value = 5, message = "별점은 1부터 5까지의 정수로 입력해 주세요.")
         @Digits(integer = 1, fraction = 0, message = "별점은 1부터 5까지의 정수로 입력해 주세요.")
-        @Schema(type = "integer", minimum = "1", maximum = "5") BigDecimal rating,
+        @Schema(types = "integer", minimum = "1", maximum = "5") BigDecimal rating,
         @CodePointLength(max = REVIEW_TEXT_LIMIT, message = "좋았던 점은 {max}자 이내로 입력해 주세요.")
         @Schema(maxLength = REVIEW_TEXT_LIMIT, description = "빈 문자열이나 공백만 입력하면 null로 저장합니다.") String likedText,
         @CodePointLength(max = REVIEW_TEXT_LIMIT, message = "싫었던 점은 {max}자 이내로 입력해 주세요.")

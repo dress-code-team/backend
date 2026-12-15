@@ -245,6 +245,7 @@ class FittingIntegrationTest {
             .andExpect(jsonPath("$.paths['/me/fittings'].post.responses['401']").exists())
             .andExpect(jsonPath("$.paths['/me/fittings'].post.responses['404']").exists())
             .andExpect(jsonPath("$.components.schemas.CreateFittingRequest.properties.shopName.maxLength").value(100))
+            .andExpect(jsonPath("$.components.schemas.CreateFittingRequest.properties.rating.type").value("integer"))
             .andExpect(jsonPath("$.components.schemas.CreateFittingRequest.properties.freeText.maxLength").value(100))
             .andExpect(jsonPath("$.components.schemas.CreateFittingRequest.properties.likedText.description").isNotEmpty())
             .andExpect(jsonPath("$.components.schemas.CreateFittingRequest.properties.dislikedText.description").isNotEmpty())
@@ -431,6 +432,7 @@ class FittingIntegrationTest {
                 {"shopName":"나","rating":4,"photoMediaIds":[%d]}
                 """.formatted(taken));
         edit(first, "{\"rating\":5}").andExpect(status().isOk())
+                .andExpect(jsonPath("$.message").value("드레스 기록을 수정했습니다."))
                 .andExpect(jsonPath("$.data.length()").value(7))
                 .andExpect(jsonPath("$.data.fittingId").value(first))
                 .andExpect(jsonPath("$.data.name").value("1번 드레스"))
@@ -503,6 +505,7 @@ class FittingIntegrationTest {
                 .andExpect(jsonPath("$.components.schemas.UpdateFittingRequest.properties.freeText.maxLength").value(100))
                 .andExpect(jsonPath("$.components.schemas.UpdateFittingRequest.properties.likedText.description").isNotEmpty())
                 .andExpect(jsonPath("$.components.schemas.UpdateFittingRequest.properties.dislikedText.description").isNotEmpty())
+                .andExpect(jsonPath("$.components.schemas.UpdateFittingRequest.properties.rating.type").value("integer"))
                 .andExpect(jsonPath("$.components.schemas.UpdateFittingRequest.properties.rating.maximum").value(5));
     }
 
@@ -523,7 +526,9 @@ class FittingIntegrationTest {
                 {"shopName":"가","rating":2,"tagIds":[11],"designId":%d,"photoMediaIds":[%d]}
                 """.formatted(ref, media));
         long otherRecord = saveRecord("{\"shopName\":\"나\",\"rating\":3}");
-        remove(id).andExpect(status().isOk()).andExpect(jsonPath("$.data").value(org.hamcrest.Matchers.nullValue()));
+        remove(id).andExpect(status().isOk())
+                .andExpect(jsonPath("$.message").value("드레스 기록을 삭제했습니다."))
+                .andExpect(jsonPath("$.data").value(org.hamcrest.Matchers.nullValue()));
         remove(id).andExpect(status().isNotFound());
         edit(id, "{\"rating\":4}").andExpect(status().isNotFound());
         assertThat(photos(id)).isEmpty();

@@ -35,7 +35,7 @@ public class FittingMutationController {
     public ApiResponse<FittingUpdated> update(Principal principal, @PathVariable long fittingId,
             @Valid @RequestBody UpdateFittingRequest request) {
         var updated = service.update(FittingController.ownerId(principal), fittingId, request);
-        return ApiResponse.ok("피팅 기록을 수정했습니다.", updated);
+        return ApiResponse.ok("드레스 기록을 수정했습니다.", updated);
     }
 
     @DeleteMapping
@@ -45,6 +45,6 @@ public class FittingMutationController {
             content = @Content(schema = @Schema(implementation = ApiResponse.class)))
     public ApiResponse<Void> delete(Principal principal, @PathVariable long fittingId) {
         service.delete(FittingController.ownerId(principal), fittingId);
-        return ApiResponse.ok("피팅 기록을 삭제했습니다.", null);
+        return ApiResponse.ok("드레스 기록을 삭제했습니다.", null);
     }
 }

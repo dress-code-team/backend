@@ -19,7 +19,7 @@ public class UpdateFittingRequest {
     @Min(value = 1, message = "별점은 1부터 5까지의 정수로 입력해 주세요.")
     @Max(value = 5, message = "별점은 1부터 5까지의 정수로 입력해 주세요.")
     @Digits(integer = 1, fraction = 0, message = "별점은 1부터 5까지의 정수로 입력해 주세요.")
-    @Schema(type = "integer", minimum = "1", maximum = "5")
+    @Schema(types = "integer", minimum = "1", maximum = "5")
     public BigDecimal rating;
 
     @JsonSetter(nulls = Nulls.FAIL)
