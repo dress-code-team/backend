@@ -18,6 +18,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.context.WebApplicationContext;
 import team.dresscode.common.storage.ImageStorage;
 import team.dresscode.domain.tour.repository.FittingCleanupRepository;
@@ -507,6 +508,40 @@ class FittingIntegrationTest {
                 .andExpect(jsonPath("$.components.schemas.UpdateFittingRequest.properties.dislikedText.description").isNotEmpty())
                 .andExpect(jsonPath("$.components.schemas.UpdateFittingRequest.properties.rating.type").value("integer"))
                 .andExpect(jsonPath("$.components.schemas.UpdateFittingRequest.properties.rating.maximum").value(5));
+    }
+
+    @Test
+    @Transactional
+    void cleanupKeepsSharedImageUntilTheLastFittingIsDeleted() throws Exception {
+        long firstDesign = design(owner, "GENERATED", "FITTING");
+        long secondDesign = design(owner, "GENERATED", "FITTING");
+        String key = "designs/" + UUID.randomUUID() + ".png";
+        db.update("UPDATE dress_designs SET image_key = ? WHERE design_id IN (?, ?)", key, firstDesign, secondDesign);
+        long first = saveRecord("""
+                {"shopName":"가","rating":4,"designId":%d}
+                """.formatted(firstDesign));
+        long second = saveRecord("""
+                {"shopName":"나","rating":5,"designId":%d}
+                """.formatted(secondDesign));
+        var files = mock(ImageStorage.class);
+        when(files.tryDelete(key)).thenReturn(true);
+        var cleanup = new FittingFileCleanup(new FittingCleanupRepository(db), files);
+        String queued = "SELECT cleanup_id FROM fitting_file_cleanup WHERE storage_key = ?";
+
+        remove(first).andExpect(status().isOk());
+        assertThat(db.queryForList(queued, Long.class, key)).hasSize(1);
+        cleanup.runBatch();
+        verify(files, never()).tryDelete(key);
+        assertThat(db.queryForList(queued, Long.class, key)).isEmpty();
+        mvc.perform(get("/fittings/{id}", second).with(user(Long.toString(owner))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.designId").value(secondDesign))
+                .andExpect(jsonPath("$.data.imageUrl").value(storage.urlOf(key)));
+
+        remove(second).andExpect(status().isOk());
+        cleanup.runBatch();
+        verify(files).tryDelete(key);
+        assertThat(db.queryForList(queued, Long.class, key)).isEmpty();
     }
 
     @Test
