@@ -15,6 +15,9 @@ public interface ImageStorage {
     /** 저장한 파일을 지운다. 이미 없거나 지우지 못해도 예외를 던지지 않는다. */
     void delete(String key);
 
+    /** 삭제됐거나 이미 없으면 true, 정리에 실패하면 false를 반환한다. */
+    boolean tryDelete(String key);
+
     /** 저장 위치(key)를 화면이 읽을 수 있는 주소로 바꾼다. key가 없으면 null이다. */
     String urlOf(String key);
 }
