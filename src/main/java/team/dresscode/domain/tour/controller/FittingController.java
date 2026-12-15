@@ -96,7 +96,7 @@ public class FittingController {
     }
 
     // The login provider supplies the internal user ID as the authenticated principal name.
-    private static long ownerId(Principal principal) {
+    static long ownerId(Principal principal) {
         if (principal != null) {
             try {
                 long id = Long.parseLong(principal.getName());

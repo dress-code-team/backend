@@ -22,6 +22,10 @@ class LocalImageStorageTest {
         assertThat(Files.readAllBytes(dir.resolve(key))).containsExactly(1, 2, 3);
         assertThat(storage.urlOf(key)).isEqualTo("http://localhost:8080/files/" + key);
         assertThat(storage.urlOf(null)).isNull();
+        assertThat(storage.tryDelete("designs/../" + key)).isFalse();
+        assertThat(storage.tryDelete(key)).isTrue();
+        assertThat(dir.resolve(key)).doesNotExist();
+        assertThat(storage.tryDelete(key)).isTrue();
     }
 
     @Test

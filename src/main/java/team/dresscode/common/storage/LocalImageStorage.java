@@ -60,14 +60,22 @@ class LocalImageStorage implements ImageStorage, WebMvcConfigurer {
 
     @Override
     public void delete(String key) {
+        tryDelete(key);
+    }
+
+    @Override
+    public boolean tryDelete(String key) {
         var file = root.resolve(key).normalize();
-        if (!file.startsWith(root)) {
-            return;
+        if (!file.startsWith(root) || file.equals(root)
+                || !root.relativize(file).toString().replace('\\', '/').equals(key)) {
+            return false;
         }
         try {
             Files.deleteIfExists(file);
+            return true;
         } catch (IOException e) {
             log.warn("이미지 파일을 지우지 못했습니다 key={}", key, e);
+            return false;
         }
     }
 
