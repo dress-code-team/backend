@@ -10,6 +10,11 @@ import org.springframework.stereotype.Component;
 /**
  * 저장 공간이 거절 기준에 닿았는지 주기적으로 WARN 로그로 남긴다. 헬스 체크에는 연결하지 않는다.
  * 자동 배포는 /actuator/health가 UP이어야 성공으로 보므로, 여유가 모자랄 때 재배포가 막히지 않게 한다.
+ *
+ * <p>{@code @Scheduled}는 {@code @EnableScheduling}이 있어야 돈다. 이 프로젝트에서 그 선언은
+ * {@code team.dresscode.domain.tour.service.FittingFileCleanup}에 있고(12줄), 같은 클래스의
+ * {@code @Scheduled}(42줄)도 같은 선언에 기대 있다. 이 클래스는 따로 선언을 두지 않았으므로 그 선언을
+ * 지우거나 옮기면 이 점검도 조용히 멈춘다.
  */
 @Component
 class StorageUsageMonitor {
