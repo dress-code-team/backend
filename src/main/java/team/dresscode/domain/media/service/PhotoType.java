@@ -141,7 +141,7 @@ enum PhotoType {
             long length = ((c[pos] & 0xFFL) << 24) | ((c[pos + 1] & 0xFFL) << 16) | ((c[pos + 2] & 0xFFL) << 8)
                     | (c[pos + 3] & 0xFFL);
             if (length > Integer.MAX_VALUE) {
-                return false; // 명세가 허용하지 않는 길이. 판단하지 않는다.
+                return true; // 명세(5.3)가 허용하지 않는 길이(2^31 이상)이므로 잘린 것으로 본다.
             }
             long end = pos + 8L + length + 4;
             if (end > n) {

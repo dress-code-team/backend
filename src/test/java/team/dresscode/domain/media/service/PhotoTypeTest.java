@@ -138,6 +138,16 @@ class PhotoTypeTest {
         tooLong[10] = (byte) 0xFF;
         tooLong[11] = (byte) 0xFF;
         assertThat(PhotoType.of(tooLong)).isEmpty();
+        // 명세가 허용하지 않는 길이(2^31 이상)도 잘린 것으로 본다.
+        var signature = Arrays.copyOf(PNG, 8);
+        assertThat(PhotoType.of(concat(signature, bytes(0x80, 0, 0, 0, 'I', 'D', 'A', 'T', 1, 2, 3)))).isEmpty();
+        assertThat(PhotoType.of(concat(signature, bytes(0xFF, 0xFF, 0xFF, 0xFF, 'I', 'D', 'A', 'T', 1, 2, 3)))).isEmpty();
+        var oversized = PNG.clone();
+        oversized[8] = (byte) 0x80;
+        oversized[9] = 0;
+        oversized[10] = 0;
+        oversized[11] = 0;
+        assertThat(PhotoType.of(oversized)).isEmpty();
     }
 
     @Test
@@ -147,8 +157,6 @@ class PhotoTypeTest {
         // IHDR가 아닌 첫 청크, 모르는 종류의 청크는 받는다.
         var unknown = bytes(0, 0, 0, 2, 'z', 'Z', 'Z', 'z', 7, 7, 1, 2, 3, 4);
         assertThat(typeOf(concat(signature, unknown, iend))).isEqualTo(PhotoType.PNG);
-        // 명세가 허용하지 않는 길이(2^31 이상)는 무엇인지 모르므로 거절 근거로 쓰지 않는다.
-        assertThat(typeOf(concat(signature, bytes(0x80, 0, 0, 0, 'I', 'D', 'A', 'T', 1, 2, 3)))).isEqualTo(PhotoType.PNG);
     }
 
     @Test
