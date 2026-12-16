@@ -15,6 +15,9 @@ import org.springframework.util.unit.DataSize;
  * 저장 폴더의 여유 공간을 보고 새 파일을 받아도 되는지 알려준다.
  * 사진과 생성 이미지가 같은 볼륨을 쓰므로, 사진은 더 높은 선에서 먼저 막고 이미지 생성은 더 낮은 선에서만 막는다.
  * 여유 공간을 읽지 못하면 막지 않는다. 읽는 데 실패했다는 이유로 업로드를 막지 않고, 쓰기 실패는 따로 처리한다.
+ *
+ * <p>이 확인은 예약이나 락이 없는 사전 확인(advisory)이다. 확인과 쓰기 사이에 다른 요청이 공간을 쓸 수 있고,
+ * 그 경우 쓰기에서 {@code IOException}이 나면 기존처럼 500이 된다. 쓰다 만 파일은 {@code LocalImageStorage}가 지운다.
  */
 @Component
 public class DiskGuard {
