@@ -1,8 +1,6 @@
 package team.dresscode.common.storage;
 
-import java.io.IOException;
 import java.io.UncheckedIOException;
-import java.nio.file.FileSystemException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 
@@ -32,27 +30,13 @@ class LocalImageStorageTest {
     }
 
     @Test
-    void recognizesTheReasonsAnOperatingSystemGivesForAFullDisk() {
-        assertThat(StorageFullException.causedBy(new FileSystemException("/s/a", null, "No space left on device"))).isTrue();
-        assertThat(StorageFullException.causedBy(new FileSystemException("/s/a", null, "Disk quota exceeded"))).isTrue();
-        assertThat(StorageFullException.causedBy(new IOException("There is not enough space on the disk"))).isTrue();
-        // 다른 오류가 한 겹 감싸고 있어도 사유를 찾는다.
-        assertThat(StorageFullException.causedBy(new IOException("쓰기 실패", new IOException("no space left on device"))))
-                .isTrue();
-
-        assertThat(StorageFullException.causedBy(new FileSystemException("/s/a", null, "Permission denied"))).isFalse();
-        assertThat(StorageFullException.causedBy(new IOException())).isFalse();
-    }
-
-    @Test
-    void otherWriteFailuresAreNotReportedAsAFullDisk() throws Exception {
-        // 저장 폴더 자리에 일반 파일이 있어 폴더를 만들 수 없다. 공간 부족이 아닌 입출력 오류다.
+    void aWriteFailureStaysAnUncheckedIOException() throws Exception {
+        // 저장 폴더 자리에 일반 파일이 있어 폴더를 만들 수 없다. 쓰기 실패는 문구를 가리지 않고 기존처럼 그대로 던진다.
         var notAFolder = Files.createFile(dir.resolve("not-a-folder"));
         var storage = new LocalImageStorage(notAFolder.toString(), "http://localhost:8080");
 
         assertThatThrownBy(() -> storage.save("designs", "png", new byte[] {1}))
-                .isInstanceOf(UncheckedIOException.class)
-                .isNotInstanceOf(StorageFullException.class);
+                .isInstanceOf(UncheckedIOException.class);
     }
 
     @Test

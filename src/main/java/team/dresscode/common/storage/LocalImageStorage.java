@@ -50,9 +50,6 @@ class LocalImageStorage implements ImageStorage, WebMvcConfigurer {
             } catch (IOException ignored) {
                 log.warn("쓰다 만 파일을 지우지 못했습니다 key={}", key);
             }
-            if (StorageFullException.causedBy(e)) {
-                throw new StorageFullException(e);
-            }
             throw new UncheckedIOException(e);
         }
         return key;

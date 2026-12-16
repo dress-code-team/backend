@@ -7,7 +7,6 @@ import team.dresscode.common.response.ApiException;
 import team.dresscode.common.response.ErrorCode;
 import team.dresscode.common.storage.DiskGuard;
 import team.dresscode.common.storage.ImageStorage;
-import team.dresscode.common.storage.StorageFullException;
 import team.dresscode.domain.media.repository.MediaRepository;
 import team.dresscode.domain.member.service.MemberLock;
 import team.dresscode.domain.tour.service.FittingFileCleanup;
@@ -50,13 +49,7 @@ public class MediaService {
         if (!disk.hasRoomForPhoto(content.length)) {
             throw new ApiException(ErrorCode.MEDIA5031);
         }
-        String key;
-        try {
-            key = storage.save(FOLDER, type.extension, content);
-        } catch (StorageFullException e) {
-            // 위 확인과 쓰기 사이에 공간이 찼다. 쓰다 만 파일은 저장소가 지웠다.
-            throw new ApiException(ErrorCode.MEDIA5031);
-        }
+        var key = storage.save(FOLDER, type.extension, content);
         try {
             long mediaId = transaction.execute(status -> {
                 if (!members.hold(userId)) {

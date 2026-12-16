@@ -11,7 +11,6 @@ import org.springframework.stereotype.Component;
 import org.springframework.transaction.support.TransactionTemplate;
 import team.dresscode.common.storage.DiskGuard;
 import team.dresscode.common.storage.ImageStorage;
-import team.dresscode.common.storage.StorageFullException;
 import team.dresscode.domain.design.repository.DressDesign;
 import team.dresscode.domain.design.repository.DressDesignRepository;
 import team.dresscode.domain.design.repository.ImageGenerationJobRepository;
@@ -83,10 +82,6 @@ public class ImageGenerationWorker implements ApplicationRunner {
         } catch (ImageGenerationException e) {
             log.warn("이미지 생성 실패 jobId={} errorCode={} ({})", jobId, e.errorCode(), e.getMessage());
             fail(jobId, e.errorCode());
-        } catch (StorageFullException e) {
-            // 생성은 끝났지만 쓰는 중에 공간이 찼다. 쓰다 만 파일은 저장소가 지웠다.
-            log.warn("저장 공간이 부족해 생성 이미지를 저장하지 못했습니다 jobId={}", jobId);
-            fail(jobId, ImageGenerationException.GENERATION_FAILED);
         } catch (RuntimeException e) {
             log.error("이미지 생성 처리 중 오류 jobId={}", jobId, e);
             fail(jobId, ImageGenerationException.GENERATION_FAILED);
