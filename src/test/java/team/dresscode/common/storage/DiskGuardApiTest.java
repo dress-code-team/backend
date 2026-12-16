@@ -24,6 +24,7 @@ import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.context.WebApplicationContext;
 import team.dresscode.domain.auth.service.AccessTokenService;
 import team.dresscode.domain.design.service.ImageGenerator;
+import team.dresscode.domain.media.PhotoFixtures;
 import tools.jackson.databind.ObjectMapper;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -44,7 +45,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  */
 @SpringBootTest(properties = {"storage.min-free.photo=100TB", "storage.min-free.generation=100TB"})
 class DiskGuardApiTest {
-    private static final byte[] PNG = {(byte) 0x89, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n', 1, 2, 3};
+    private static final byte[] PNG = PhotoFixtures.PNG;
     private static final Path STORAGE = temporaryDirectory();
 
     @Autowired WebApplicationContext context;

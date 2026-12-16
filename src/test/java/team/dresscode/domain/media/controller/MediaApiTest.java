@@ -24,6 +24,7 @@ import org.springframework.test.context.DynamicPropertySource;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 import team.dresscode.domain.auth.service.AccessTokenService;
+import team.dresscode.domain.media.PhotoFixtures;
 import team.dresscode.domain.member.repository.UserRepository;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -32,9 +33,9 @@ import static org.assertj.core.api.Assertions.assertThat;
         properties = "springdoc.api-docs.enabled=true")
 class MediaApiTest {
     private static final int LIMIT = 10 * 1024 * 1024;
-    private static final byte[] JPEG = {(byte) 0xFF, (byte) 0xD8, (byte) 0xFF, (byte) 0xE0, 1, 2, 3};
-    private static final byte[] PNG = {(byte) 0x89, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n', 1, 2, 3};
-    private static final byte[] WEBP = "RIFF\4\0\0\0WEBPVP8 ".getBytes(StandardCharsets.ISO_8859_1);
+    private static final byte[] JPEG = PhotoFixtures.JPEG;
+    private static final byte[] PNG = PhotoFixtures.PNG;
+    private static final byte[] WEBP = PhotoFixtures.WEBP;
     private static final Path STORAGE = temporaryDirectory();
 
     @Autowired AccessTokenService tokens;
@@ -136,6 +137,29 @@ class MediaApiTest {
         // 요청 전체 한도(11MB)를 넘어도 연결이 끊기지 않고 같은 응답을 받는다.
         assertError(upload(token, "file", jpegOfSize(15 * 1024 * 1024)), 400, "MEDIA4002");
         assertThat(photos(userId)).isEqualTo(1);
+    }
+
+    @Test
+    void rejectsTruncatedPhotosOfEachTypeWithoutStoring() throws Exception {
+        var userId = newUser();
+        var token = tokens.issue(userId, 1L);
+        long filesBefore = storedFiles();
+        // 앞부분은 맞지만 중간에 끊긴 파일. 형식 오류와 같은 MEDIA4001이고 파일도 행도 남지 않는다.
+        for (var full : new byte[][] {JPEG, PNG, WEBP}) {
+            assertError(upload(token, "file", Arrays.copyOf(full, full.length / 2)), 400, "MEDIA4001");
+            assertError(upload(token, "file", Arrays.copyOf(full, full.length - 1)), 400, "MEDIA4001");
+        }
+        assertThat(photos(userId)).isZero();
+        assertThat(storedFiles()).isEqualTo(filesBefore);
+        // 끝 표시 뒤에 덧붙은 바이트가 있는 정상 파일은 받는다.
+        uploaded(upload(token, "file", Arrays.copyOf(JPEG, JPEG.length + 100)));
+        assertThat(photos(userId)).isEqualTo(1);
+    }
+
+    private long storedFiles() throws IOException {
+        try (var files = Files.walk(STORAGE)) {
+            return files.filter(Files::isRegularFile).count();
+        }
     }
 
     @Test
