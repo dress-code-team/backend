@@ -130,7 +130,7 @@ enum PhotoType {
         return -1;
     }
 
-    /** 시그니처 뒤의 청크(길이 4, 종류 4, 데이터, CRC 4)를 따라가 IEND에 닿는지 본다. CRC 값은 확인하지 않는다. */
+    /** 시그니처 뒤의 청크(길이 4, 종류 4, 데이터, CRC 4)를 따라가 IEND에 닿는지 본다. CRC 값은 확인하지 않고, IEND 뒤의 바이트는 보지 않는다. */
     private static boolean pngEndsEarly(byte[] c) {
         int n = c.length;
         int pos = 8;
