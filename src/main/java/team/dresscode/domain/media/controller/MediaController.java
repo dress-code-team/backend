@@ -44,6 +44,9 @@ class MediaController {
     @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "415",
             description = "COMMON415: multipart/form-data가 아님",
             content = @Content(schema = @Schema(implementation = ApiResponse.class)))
+    @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "503",
+            description = "MEDIA5031: 서버의 저장 공간이 부족함. 잠시 후 다시 시도",
+            content = @Content(schema = @Schema(implementation = ApiResponse.class)))
     ApiResponse<MediaUploaded> upload(@AuthenticationPrincipal Jwt jwt, @RequestPart("file") MultipartFile file)
             throws IOException {
         var uploaded = media.upload(Long.parseLong(jwt.getSubject()), file.getBytes());

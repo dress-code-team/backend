@@ -172,6 +172,40 @@ aws s3 sync dist s3://<버킷> --exclude "assets/*" --cache-control "no-cache"
 - 이미지는 EC2의 `api_storage` 볼륨에 있다. 컨테이너를 다시 만들어도 남지만 **RDS 백업에는 들어가지 않고**, 인스턴스(디스크)를 지우면 사라진다.
 - `docker compose down -v`와 `docker volume rm`은 이미지를 지운다. 쓰지 않는다.
 
+## 저장 공간 확인
+사진(`fittings/`)과 생성 이미지(`designs/`)는 같은 `api_storage` 볼륨에 쌓이고, 이 볼륨은 EC2 디스크를 OS·Docker 이미지·로그와 함께 쓴다. 디스크가 차면 업로드와 이미지 생성이 실패하므로 앱이 여유 공간을 보고 먼저 거절한다.
+
+| 여유 공간 | 사진 업로드 | 이미지 생성 |
+| --- | --- | --- |
+| 2GB 이상 | 받음 | 받음 |
+| 1GB 이상 2GB 미만 | **거절** (`503 MEDIA5031`) | 받음 |
+| 1GB 미만 | 거절 | **거절** (작업이 `FAILED`, `errorCode`는 `GENERATION_FAILED`) |
+
+- 사진은 올리려는 파일의 크기를 뺀 뒤에도 2GB가 남아야 받는다. 거절 기준은 `.env`의 `STORAGE_MIN_FREE_PHOTO`(기본 `2GB`)와 `STORAGE_MIN_FREE_GENERATION`(기본 `1GB`)로 바꾸고 API를 다시 만든다.
+- **`.env`만 고치면 효과가 없다.** 이 값을 컨테이너에 넘기는 곳이 `compose.yaml`이라, 서버에 있는 예전 `compose.yaml`은 `.env`의 값을 무시하고 기본값(2GB/1GB)으로 동작한다.
+
+**이 기능을 처음 배포할 때** (사전 확인)
+1. 운영 서버의 `~/dresscode`에서 `df -h /`로 여유가 2GB를 넘는지 확인한다. 2GB 이하이면 거절 기준을 낮추지 않고 배포하면 배포 직후부터 사진 업로드가 모두 거절된다.
+2. 새 `compose.yaml`을 서버에 복사한다. (`.env`보다 먼저. [설정 파일이나 서버 스크립트가 바뀔 때](#설정-파일이나-서버-스크립트가-바뀔-때)) 이 변경이 들어간 병합의 자동 배포는 `CONFIG_MISMATCH`로 실패하며 서버는 그대로다.
+3. 기준을 낮춰야 하면 `.env`에 `STORAGE_MIN_FREE_PHOTO`, `STORAGE_MIN_FREE_GENERATION`을 추가한다. 사진 기준은 생성 기준보다 높게 둔다(사진을 먼저 막아 생성이 쓸 공간을 남기기 위해서다).
+4. Actions의 Deploy를 다시 실행한다.
+- 여유가 거절 기준보다 적으면 앱이 10분마다 WARN 로그를 남긴다. 거절 중인지 확인한다.
+  ```bash
+  sudo docker compose logs --since 1h api | grep '저장 공간'
+  ```
+- 이 확인은 `/actuator/health`에 연결하지 않았다. 자동 배포는 health가 `UP`이어야 성공으로 보므로, 여유가 모자랄 때 정리하려고 재배포하는 길을 막지 않기 위해서다.
+- 앱은 여유를 읽지 못하면 막지 않는다. 쓰는 도중 공간이 차면 업로드는 같은 `503`, 생성은 작업 실패로 끝나고 쓰다 만 파일은 지운다.
+
+**여유와 사용량 확인** (EC2의 `~/dresscode`에서)
+```bash
+df -h /                                            # EC2 디스크 전체
+sudo docker system df                              # 이미지·볼륨·빌드 캐시가 차지하는 크기
+sudo docker compose exec api df -h /app/storage    # 앱이 보는 저장 폴더의 여유. 거절 기준과 비교하는 값
+sudo docker compose exec api du -sh /app/storage/fittings /app/storage/designs   # 사진, 생성 이미지
+```
+- `df`는 볼륨이 아니라 디스크 단위로 보인다. 같은 디스크를 쓰므로 `/`와 `/app/storage`의 `Avail`은 거의 같다.
+- 공간이 모자라면 먼저 원인을 `docker system df`와 `du`로 가린다. 직전 이미지는 되돌리기에 쓰므로 `docker image prune -a`로 지우지 않는다. `docker compose down -v`, `docker volume rm`도 쓰지 않는다.
+
 ## 스키마가 바뀌는 재배포
 1. EC2의 `~/dresscode`에서 `sudo docker compose stop api`로 쓰기를 막는다. 배포가 끝날 때까지 API는 중단된다.
 2. RDS 수동 스냅샷을 만들고 상태가 **Available**이 될 때까지 기다린다. 💰

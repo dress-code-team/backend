@@ -5,7 +5,9 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 import team.dresscode.common.response.ApiException;
 import team.dresscode.common.response.ErrorCode;
+import team.dresscode.common.storage.DiskGuard;
 import team.dresscode.common.storage.ImageStorage;
+import team.dresscode.common.storage.StorageFullException;
 import team.dresscode.domain.media.repository.MediaRepository;
 import team.dresscode.domain.member.service.MemberLock;
 import team.dresscode.domain.tour.service.FittingFileCleanup;
@@ -24,14 +26,16 @@ public class MediaService {
     private final MemberLock members;
     private final TransactionTemplate transaction;
     private final FittingFileCleanup cleanup;
+    private final DiskGuard disk;
 
     MediaService(MediaRepository media, ImageStorage storage, MemberLock members, TransactionTemplate transaction,
-            FittingFileCleanup cleanup) {
+            FittingFileCleanup cleanup, DiskGuard disk) {
         this.media = media;
         this.storage = storage;
         this.members = members;
         this.transaction = transaction;
         this.cleanup = cleanup;
+        this.disk = disk;
     }
 
     public Uploaded upload(long userId, byte[] content) {
@@ -42,7 +46,17 @@ public class MediaService {
             throw new ApiException(ErrorCode.MEDIA4002);
         }
         var type = PhotoType.of(content).orElseThrow(() -> new ApiException(ErrorCode.MEDIA4001));
-        var key = storage.save(FOLDER, type.extension, content);
+        // 사진과 생성 이미지가 같은 볼륨을 쓴다. 사진을 먼저 막아 이미지 생성이 쓸 공간을 남긴다.
+        if (!disk.hasRoomForPhoto(content.length)) {
+            throw new ApiException(ErrorCode.MEDIA5031);
+        }
+        String key;
+        try {
+            key = storage.save(FOLDER, type.extension, content);
+        } catch (StorageFullException e) {
+            // 위 확인과 쓰기 사이에 공간이 찼다. 쓰다 만 파일은 저장소가 지웠다.
+            throw new ApiException(ErrorCode.MEDIA5031);
+        }
         try {
             long mediaId = transaction.execute(status -> {
                 if (!members.hold(userId)) {

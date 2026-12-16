@@ -9,7 +9,9 @@ import org.springframework.boot.ApplicationArguments;
 import org.springframework.boot.ApplicationRunner;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.support.TransactionTemplate;
+import team.dresscode.common.storage.DiskGuard;
 import team.dresscode.common.storage.ImageStorage;
+import team.dresscode.common.storage.StorageFullException;
 import team.dresscode.domain.design.repository.DressDesign;
 import team.dresscode.domain.design.repository.DressDesignRepository;
 import team.dresscode.domain.design.repository.ImageGenerationJobRepository;
@@ -39,10 +41,12 @@ public class ImageGenerationWorker implements ApplicationRunner {
     private final TransactionTemplate transaction;
     private final MemberLock members;
     private final FittingFileCleanup cleanup;
+    private final DiskGuard disk;
 
     ImageGenerationWorker(ImageGenerationJobRepository jobs, DressDesignRepository designs, StyleTagReader styleTags,
             DressPromptBuilder prompts, ImageGenerator generator, ImageStorage storage, TransactionTemplate transaction,
-            MemberLock members, FittingFileCleanup cleanup) {
+            MemberLock members, FittingFileCleanup cleanup, DiskGuard disk) {
+        this.disk = disk;
         this.jobs = jobs;
         this.designs = designs;
         this.styleTags = styleTags;
@@ -60,6 +64,11 @@ public class ImageGenerationWorker implements ApplicationRunner {
             if (started == null) {
                 return;
             }
+            // 저장할 공간이 없으면 비용이 드는 생성 호출을 하지 않는다. 사진보다 낮은 선에서만 막는다.
+            if (!disk.hasRoomForGeneration()) {
+                throw new ImageGenerationException(ImageGenerationException.GENERATION_FAILED,
+                        "저장 공간이 부족해 이미지를 만들지 않습니다.", null);
+            }
             var image = generator.generate(started.prompt());
             var imageKey = storage.save(FOLDER, image.extension(), image.content());
             var recorded = false;
@@ -74,6 +83,10 @@ public class ImageGenerationWorker implements ApplicationRunner {
         } catch (ImageGenerationException e) {
             log.warn("이미지 생성 실패 jobId={} errorCode={} ({})", jobId, e.errorCode(), e.getMessage());
             fail(jobId, e.errorCode());
+        } catch (StorageFullException e) {
+            // 생성은 끝났지만 쓰는 중에 공간이 찼다. 쓰다 만 파일은 저장소가 지웠다.
+            log.warn("저장 공간이 부족해 생성 이미지를 저장하지 못했습니다 jobId={}", jobId);
+            fail(jobId, ImageGenerationException.GENERATION_FAILED);
         } catch (RuntimeException e) {
             log.error("이미지 생성 처리 중 오류 jobId={}", jobId, e);
             fail(jobId, ImageGenerationException.GENERATION_FAILED);
