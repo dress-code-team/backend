@@ -32,7 +32,8 @@ class SecurityErrorHandler implements AuthenticationEntryPoint, AccessDeniedHand
         var error = ErrorCode.AUTH401;
         if (e instanceof InvalidBearerTokenException) {
             var expired = e.getCause() instanceof JwtValidationException invalid && invalid.getErrors().stream()
-                    .anyMatch(it -> it.getDescription().startsWith("Jwt expired"));
+                    // 회원이 없는 토큰의 오류에는 설명이 없다.
+                    .anyMatch(it -> it.getDescription() != null && it.getDescription().startsWith("Jwt expired"));
             error = expired ? ErrorCode.AUTH4011 : ErrorCode.AUTH4012;
         }
         write(response, error.status(), error.name(), error.message());

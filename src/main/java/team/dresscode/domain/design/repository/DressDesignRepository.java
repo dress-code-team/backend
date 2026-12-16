@@ -40,6 +40,10 @@ public interface DressDesignRepository extends JpaRepository<DressDesign, Long> 
             """)
     Page<DressDesign> findGenerated(Long userId, DesignUsage usage, Pageable pageable);
 
+    /** 이 회원의 디자인이 가리키는 파일. 공용 기본 이미지는 소유자가 없어 나오지 않는다. */
+    @Query("SELECT design.imageKey FROM DressDesign design WHERE design.ownerUserId = :userId AND design.imageKey IS NOT NULL")
+    List<String> findImageKeysByOwner(Long userId);
+
     /** 이미지가 있는 기본 이미지(CURATED)를 태그와 함께 모두 읽는다. */
     @Query("""
             SELECT DISTINCT design FROM DressDesign design LEFT JOIN FETCH design.tagIdsByCategory

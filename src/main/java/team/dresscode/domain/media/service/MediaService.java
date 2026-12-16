@@ -1,11 +1,14 @@
 package team.dresscode.domain.media.service;
 
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import team.dresscode.common.response.ApiException;
 import team.dresscode.common.response.ErrorCode;
 import team.dresscode.common.storage.ImageStorage;
 import team.dresscode.domain.media.repository.MediaRepository;
+import team.dresscode.domain.member.service.MemberLock;
+import team.dresscode.domain.tour.service.FittingFileCleanup;
 
 @Service
 public class MediaService {
@@ -18,9 +21,17 @@ public class MediaService {
     private final MediaRepository media;
     private final ImageStorage storage;
 
-    MediaService(MediaRepository media, ImageStorage storage) {
+    private final MemberLock members;
+    private final TransactionTemplate transaction;
+    private final FittingFileCleanup cleanup;
+
+    MediaService(MediaRepository media, ImageStorage storage, MemberLock members, TransactionTemplate transaction,
+            FittingFileCleanup cleanup) {
         this.media = media;
         this.storage = storage;
+        this.members = members;
+        this.transaction = transaction;
+        this.cleanup = cleanup;
     }
 
     public Uploaded upload(long userId, byte[] content) {
@@ -33,11 +44,17 @@ public class MediaService {
         var type = PhotoType.of(content).orElseThrow(() -> new ApiException(ErrorCode.MEDIA4001));
         var key = storage.save(FOLDER, type.extension, content);
         try {
-            long mediaId = media.insert(userId, key, type.mimeType, content.length);
+            long mediaId = transaction.execute(status -> {
+                if (!members.hold(userId)) {
+                    throw new ApiException(ErrorCode.AUTH4012);
+                }
+                return media.insert(userId, key, type.mimeType, content.length);
+            });
             // 주소에는 저장 위치를 드러내지 않는다. 소유자를 확인하는 조회 API가 읽는다.
             return new Uploaded(mediaId, storage.urlOf(FOLDER + "/" + mediaId));
         } catch (RuntimeException e) {
-            storage.delete(key);
+            // 트랜잭션은 이미 끝났다. 못 지운 파일은 대기열에 남아 다시 지운다.
+            cleanup.deleteOrEnqueue(key);
             throw e;
         }
     }

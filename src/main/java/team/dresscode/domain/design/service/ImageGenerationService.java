@@ -17,12 +17,14 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 import team.dresscode.common.response.ApiException;
+import team.dresscode.common.response.ErrorCode;
 import team.dresscode.common.storage.ImageStorage;
 import team.dresscode.domain.design.repository.DesignKind;
 import team.dresscode.domain.design.repository.DressDesignRepository;
 import team.dresscode.domain.design.repository.ImageGenerationJob;
 import team.dresscode.domain.design.repository.ImageGenerationJobRepository;
 import team.dresscode.domain.design.repository.JobStatus;
+import team.dresscode.domain.member.service.MemberLock;
 
 @Service
 public class ImageGenerationService {
@@ -37,11 +39,12 @@ public class ImageGenerationService {
     private final Executor executor;
     private final TransactionTemplate transaction;
     private final Duration stuckAfter;
+    private final MemberLock members;
 
     public ImageGenerationService(ImageGenerationJobRepository jobs, DressDesignRepository designs,
             ImageGenerationWorker worker, ImageStorage storage,
             @Qualifier("imageGenerationExecutor") Executor executor, TransactionTemplate transaction,
-            @Value("${image-generation.stuck-after}") Duration stuckAfter) {
+            @Value("${image-generation.stuck-after}") Duration stuckAfter, MemberLock members) {
         this.jobs = jobs;
         this.designs = designs;
         this.worker = worker;
@@ -49,6 +52,7 @@ public class ImageGenerationService {
         this.executor = executor;
         this.transaction = transaction;
         this.stuckAfter = stuckAfter;
+        this.members = members;
     }
 
     /** 한 번에 두 장까지 만들고 나머지는 차례를 기다린다. */
@@ -92,7 +96,12 @@ public class ImageGenerationService {
      * 같은 입력에 대한 요청은 requestKey가 달라도 한 번에 하나씩 지나가므로 동시에 눌러도 작업은 하나만 생긴다.
      */
     private Requested accept(Long userId, Long inputDesignId, String requestKey) {
-        // 잠금을 가장 먼저 잡는다. 다른 조회를 먼저 하면 그 시점의 스냅샷으로 읽게 돼서(REPEATABLE READ),
+        // 회원 행을 가장 먼저 잠근다. 탈퇴는 회원 행을 잠근 뒤 디자인 행을 지우므로, 디자인 행을 먼저 잠그면
+        // 작업 insert의 외래 키 검사와 탈퇴가 서로 기다리는 교착이 난다(MySQL 9.7에서 재현). 탈퇴가 먼저면 401이다.
+        if (!members.hold(userId)) {
+            throw new ApiException(ErrorCode.AUTH4012);
+        }
+        // 그다음 디자인 행을 잡는다. 다른 조회를 먼저 하면 그 시점의 스냅샷으로 읽게 돼서(REPEATABLE READ),
         // 잠금을 기다리는 동안 다른 요청이 저장한 작업이 보이지 않는다.
         var locked = designs.findByIdForUpdate(inputDesignId).orElse(null);
         var existing = findByRequestKey(userId, requestKey).orElse(null);

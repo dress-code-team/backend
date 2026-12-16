@@ -35,6 +35,21 @@ public class UserRepository {
                 nickname, terminologyEnabled, id);
     }
 
+    /** 피팅 작성·수정과 같은 회원 행을 잠근다. 회원이 없으면 false다. */
+    public boolean lock(long id) {
+        return !db.queryForList("SELECT user_id FROM users WHERE user_id = ? FOR UPDATE", Long.class, id).isEmpty();
+    }
+
+    /** 탈퇴의 잠금과 함께 쓴다. 회원이 없으면 false다. */
+    public boolean lockShared(long id) {
+        return !db.queryForList("SELECT user_id FROM users WHERE user_id = ? FOR SHARE", Long.class, id).isEmpty();
+    }
+
+    /** 세션, 홀, 피드백, 디자인, 생성 작업 등 ON DELETE CASCADE인 데이터가 함께 지워진다. */
+    public void delete(long id) {
+        db.update("DELETE FROM users WHERE user_id = ?", id);
+    }
+
     public boolean exists(long id) {
         return db.queryForObject("SELECT COUNT(*) FROM users WHERE user_id = ?", Integer.class, id) > 0;
     }
