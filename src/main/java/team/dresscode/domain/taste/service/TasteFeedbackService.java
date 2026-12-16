@@ -9,10 +9,12 @@ import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import team.dresscode.common.response.ApiException;
+import team.dresscode.common.response.ErrorCode;
 import team.dresscode.common.storage.ImageStorage;
 import team.dresscode.domain.catalog.service.TagCategory;
 import team.dresscode.domain.design.service.StyleTag;
 import team.dresscode.domain.design.service.StyleTagReader;
+import team.dresscode.domain.member.service.MemberLock;
 import team.dresscode.domain.taste.repository.Preference;
 import team.dresscode.domain.taste.repository.TasteFeedbackRepository;
 import team.dresscode.domain.taste.repository.TasteFeedbackRepository.Feedback;
@@ -26,16 +28,25 @@ public class TasteFeedbackService {
     private final TasteFeedbackRepository feedbacks;
     private final StyleTagReader styleTags;
     private final ImageStorage storage;
+    private final MemberLock members;
 
-    TasteFeedbackService(TasteFeedbackRepository feedbacks, StyleTagReader styleTags, ImageStorage storage) {
+    TasteFeedbackService(TasteFeedbackRepository feedbacks, StyleTagReader styleTags, ImageStorage storage,
+            MemberLock members) {
         this.feedbacks = feedbacks;
         this.styleTags = styleTags;
         this.storage = storage;
+        this.members = members;
     }
 
-    /** 같은 이미지에 다시 보내면 덮어쓴다. 기본 이미지(CURATED)에만 남길 수 있다. */
+    /**
+     * 같은 이미지에 다시 보내면 덮어쓴다. 기본 이미지(CURATED)에만 남길 수 있다.
+     * 탈퇴가 먼저 끝났으면 저장하지 않고 401 AUTH4012를 낸다.
+     */
     @Transactional
     public TasteFeedbackResult.Saved save(long userId, long designId, Preference preference) {
+        if (!members.hold(userId)) {
+            throw new ApiException(ErrorCode.AUTH4012);
+        }
         if (!feedbacks.isCuratedDesign(designId)) {
             throw new ApiException(HttpStatus.NOT_FOUND, "TASTE404", "기본 이미지를 찾을 수 없습니다.");
         }
