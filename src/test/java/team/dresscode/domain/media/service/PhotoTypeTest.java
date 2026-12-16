@@ -185,9 +185,21 @@ class PhotoTypeTest {
     void doesNotRejectPngOnWhatItDoesNotUnderstand() {
         var signature = Arrays.copyOf(PNG, 8);
         var iend = bytes(0, 0, 0, 0, 'I', 'E', 'N', 'D', 0xAE, 0x42, 0x60, 0x82);
-        // IHDR가 아닌 첫 청크, 모르는 종류의 청크는 받는다.
+        // IHDR 뒤에 오는 모르는 종류의 청크는 받는다.
+        var ihdr = Arrays.copyOfRange(PNG, 8, 33);
         var unknown = bytes(0, 0, 0, 2, 'z', 'Z', 'Z', 'z', 7, 7, 1, 2, 3, 4);
-        assertThat(typeOf(concat(signature, unknown, iend))).isEqualTo(PhotoType.PNG);
+        assertThat(typeOf(concat(signature, ihdr, unknown, iend))).isEqualTo(PhotoType.PNG);
+    }
+
+    @Test
+    void rejectsPngWhoseFirstChunkIsNotIhdr() {
+        var signature = Arrays.copyOf(PNG, 8);
+        var ihdr = Arrays.copyOfRange(PNG, 8, 33);
+        var iend = bytes(0, 0, 0, 0, 'I', 'E', 'N', 'D', 0xAE, 0x42, 0x60, 0x82);
+        var unknown = bytes(0, 0, 0, 2, 'z', 'Z', 'Z', 'z', 7, 7, 1, 2, 3, 4);
+        // IHDR가 뒤에 있어도 첫 청크가 아니면 거절한다. IEND만 있는 파일도 같다.
+        assertThat(PhotoType.of(concat(signature, unknown, ihdr, iend))).isEmpty();
+        assertThat(PhotoType.of(concat(signature, iend))).isEmpty();
     }
 
     @Test

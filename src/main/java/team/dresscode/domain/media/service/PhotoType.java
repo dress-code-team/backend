@@ -147,6 +147,9 @@ enum PhotoType {
             if (end > n) {
                 return true;
             }
+            if (pos == 8 && !(c[pos + 4] == 'I' && c[pos + 5] == 'H' && c[pos + 6] == 'D' && c[pos + 7] == 'R')) {
+                return true; // 명세(11.2.2)상 첫 청크는 IHDR다. 아니면 손상된 것으로 본다.
+            }
             if (c[pos + 4] == 'I' && c[pos + 5] == 'E' && c[pos + 6] == 'N' && c[pos + 7] == 'D') {
                 return length != 0; // 명세상 IEND의 데이터 길이는 0이다. 아니면 손상된 것으로 본다.
             }
