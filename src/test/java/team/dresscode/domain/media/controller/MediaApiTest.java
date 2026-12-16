@@ -196,5 +196,6 @@ class MediaApiTest {
         assertThat(post.get("requestBody").get("content").has("multipart/form-data")).isTrue();
         assertThat(post.get("responses").has("201")).isTrue();
         assertThat(post.get("responses").get("415").get("content").toString()).contains("ApiResponse");
+        assertThat(post.get("responses").get("503").get("description").asString()).contains("MEDIA5031");
     }
 }

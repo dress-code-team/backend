@@ -44,6 +44,12 @@ class LocalImageStorage implements ImageStorage, WebMvcConfigurer {
             Files.createDirectories(file.getParent());
             Files.write(file, content);
         } catch (IOException e) {
+            // 쓰다 만 파일은 아무도 가리키지 않으므로 남기지 않는다. 디스크가 찬 상태에서 더 쌓이지 않게 한다.
+            try {
+                Files.deleteIfExists(file);
+            } catch (IOException ignored) {
+                log.warn("쓰다 만 파일을 지우지 못했습니다 key={}", key);
+            }
             throw new UncheckedIOException(e);
         }
         return key;

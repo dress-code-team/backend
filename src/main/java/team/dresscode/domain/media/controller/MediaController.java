@@ -44,6 +44,11 @@ class MediaController {
     @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "415",
             description = "COMMON415: multipart/form-data가 아님",
             content = @Content(schema = @Schema(implementation = ApiResponse.class)))
+    // 응답 상세 명세는 Notion API 문서(DocumentedInNotion, context openapi.yaml의 /media 항목)에 있고,
+    // MEDIA5031·503은 Notion 반영 대상이다.
+    @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "503",
+            description = "MEDIA5031: 서버의 저장 공간이 부족함. 잠시 후 다시 시도",
+            content = @Content(schema = @Schema(implementation = ApiResponse.class)))
     ApiResponse<MediaUploaded> upload(@AuthenticationPrincipal Jwt jwt, @RequestPart("file") MultipartFile file)
             throws IOException {
         var uploaded = media.upload(Long.parseLong(jwt.getSubject()), file.getBytes());

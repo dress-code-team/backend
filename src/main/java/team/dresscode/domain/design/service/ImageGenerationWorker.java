@@ -9,6 +9,7 @@ import org.springframework.boot.ApplicationArguments;
 import org.springframework.boot.ApplicationRunner;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.support.TransactionTemplate;
+import team.dresscode.common.storage.DiskGuard;
 import team.dresscode.common.storage.ImageStorage;
 import team.dresscode.domain.design.repository.DressDesign;
 import team.dresscode.domain.design.repository.DressDesignRepository;
@@ -39,10 +40,12 @@ public class ImageGenerationWorker implements ApplicationRunner {
     private final TransactionTemplate transaction;
     private final MemberLock members;
     private final FittingFileCleanup cleanup;
+    private final DiskGuard disk;
 
     ImageGenerationWorker(ImageGenerationJobRepository jobs, DressDesignRepository designs, StyleTagReader styleTags,
             DressPromptBuilder prompts, ImageGenerator generator, ImageStorage storage, TransactionTemplate transaction,
-            MemberLock members, FittingFileCleanup cleanup) {
+            MemberLock members, FittingFileCleanup cleanup, DiskGuard disk) {
+        this.disk = disk;
         this.jobs = jobs;
         this.designs = designs;
         this.styleTags = styleTags;
@@ -59,6 +62,11 @@ public class ImageGenerationWorker implements ApplicationRunner {
             var started = transaction.execute(status -> start(jobId));
             if (started == null) {
                 return;
+            }
+            // 저장할 공간이 없으면 비용이 드는 생성 호출을 하지 않는다. 사진보다 낮은 선에서만 막는다.
+            if (!disk.hasRoomForGeneration()) {
+                throw new ImageGenerationException(ImageGenerationException.GENERATION_FAILED,
+                        "저장 공간이 부족해 이미지를 만들지 않습니다.", null);
             }
             var image = generator.generate(started.prompt());
             var imageKey = storage.save(FOLDER, image.extension(), image.content());

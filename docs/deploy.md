@@ -172,6 +172,34 @@ aws s3 sync dist s3://<버킷> --exclude "assets/*" --cache-control "no-cache"
 - 이미지는 EC2의 `api_storage` 볼륨에 있다. 컨테이너를 다시 만들어도 남지만 **RDS 백업에는 들어가지 않고**, 인스턴스(디스크)를 지우면 사라진다.
 - `docker compose down -v`와 `docker volume rm`은 이미지를 지운다. 쓰지 않는다.
 
+## 저장 공간 확인
+사진(`fittings/`)과 생성 이미지(`designs/`)는 같은 `api_storage` 볼륨에 쌓이고, 이 볼륨은 EC2 디스크를 OS·Docker 이미지·로그와 함께 쓴다. 디스크가 차면 업로드와 이미지 생성이 실패하므로 앱이 여유 공간을 보고 먼저 거절한다.
+
+| 여유 공간 | 사진 업로드 | 이미지 생성 |
+| --- | --- | --- |
+| 2GB 이상 | 받음 | 받음 |
+| 1GB 이상 2GB 미만 | **거절** (`503 MEDIA5031`) | 받음 |
+| 1GB 미만 | 거절 | **거절** (작업이 `FAILED`, `errorCode`는 `GENERATION_FAILED`) |
+
+- 사진은 올리려는 파일의 크기를 뺀 뒤에도 2GB가 남아야 받는다.
+- 기준은 기본값(사진 2GB, 생성 1GB)이다. 바꾸려면 `compose.yaml`에 환경 변수 매핑을 추가하는 별도 변경이 필요하다.
+- 여유가 거절 기준보다 적으면 앱이 10분마다 WARN 로그를 남긴다. 거절 중인지 확인한다.
+  ```bash
+  sudo docker compose logs --since 1h api | grep '저장 공간'
+  ```
+- 이 확인은 `/actuator/health`에 연결하지 않았다. 자동 배포는 health가 `UP`이어야 성공으로 보므로, 여유가 모자랄 때 정리하려고 재배포하는 길을 막지 않기 위해서다.
+- 앱은 여유를 읽지 못하면 막지 않는다. 확인을 통과한 뒤 쓰는 도중 디스크가 차는 경우는 드물어 따로 처리하지 않는다. 기존처럼 `500`이고 쓰다 만 파일은 지운다.
+
+**여유와 사용량 확인** (EC2의 `~/dresscode`에서)
+```bash
+df -h /                                            # EC2 디스크 전체
+sudo docker system df                              # 이미지·볼륨·빌드 캐시가 차지하는 크기
+sudo docker compose exec api df -h /app/storage    # 앱이 보는 저장 폴더의 여유. 거절 기준과 비교하는 값
+sudo docker compose exec api du -sh /app/storage/fittings /app/storage/designs   # 사진, 생성 이미지
+```
+- `df`는 볼륨이 아니라 디스크 단위로 보인다. 같은 디스크를 쓰므로 `/`와 `/app/storage`의 `Avail`은 거의 같다.
+- 공간이 모자라면 먼저 원인을 `docker system df`와 `du`로 가린다. 직전 이미지는 되돌리기에 쓰므로 `docker image prune -a`로 지우지 않는다. `docker compose down -v`, `docker volume rm`도 쓰지 않는다.
+
 ## 스키마가 바뀌는 재배포
 1. EC2의 `~/dresscode`에서 `sudo docker compose stop api`로 쓰기를 막는다. 배포가 끝날 때까지 API는 중단된다.
 2. RDS 수동 스냅샷을 만들고 상태가 **Available**이 될 때까지 기다린다. 💰
