@@ -110,7 +110,7 @@ enum PhotoType {
         }
     }
 
-    /** 압축 데이터 안의 FF 00(채움 바이트), RSTn, 연속 FF를 건너뛰고 다음 마커의 FF 위치를 돌려준다. 없으면 -1. */
+    /** 압축 데이터 안의 FF 00(채움 바이트), RSTn, 연속 FF를 건너뛰고 다음 마커의 FF 위치를 돌려준다. 없거나 FF D8(압축 데이터 안에는 나올 수 없음)이면 -1. */
     private static int nextMarkerAfterScan(byte[] c, int from) {
         int n = c.length;
         for (int i = from; i < n; i++) {
@@ -124,7 +124,7 @@ enum PhotoType {
             if (next == 0x00 || (next >= 0xD0 && next <= 0xD7)) {
                 i++;
             } else if (next != 0xFF) {
-                return i;
+                return next == 0xD8 ? -1 : i; // 압축 데이터의 FF는 FF 00으로만 나온다(B.1.1.5). SOI는 손상된 것으로 본다.
             }
         }
         return -1;

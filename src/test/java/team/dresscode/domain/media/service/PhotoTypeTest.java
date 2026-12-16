@@ -121,9 +121,40 @@ class PhotoTypeTest {
     }
 
     @Test
+    void rejectsSoiInsideTheScanData() {
+        // 압축 데이터 안의 FF는 FF 00으로만 나온다(T.81 B.1.1.5). 그 안에 FF D8이 있으면 정상 데이터가 아니다.
+        for (var photo : new byte[][] {JPEG, JPEG_PROGRESSIVE, JPEG_RESTART}) {
+            // 마지막 SOS 헤더가 끝나는 자리부터 EOI 앞까지가 압축 데이터다. 그 중간에 넣는다.
+            int sos = -1;
+            for (int i = 2; i < photo.length - 3; i++) {
+                if (photo[i] == (byte) 0xFF && photo[i + 1] == (byte) 0xDA && ((photo[i + 2] & 0xFF) << 8 | (photo[i + 3] & 0xFF)) < 64) {
+                    sos = i;
+                }
+            }
+            assertThat(sos).isPositive();
+            int dataStart = sos + 2 + ((photo[sos + 2] & 0xFF) << 8 | (photo[sos + 3] & 0xFF));
+            int mid = dataStart + Math.max(1, (photo.length - 2 - dataStart) / 2);
+            while (photo[mid - 1] == (byte) 0xFF) {
+                mid++; // FF 00 짝을 깨지 않는 자리에 넣는다.
+            }
+            assertThat(mid).isLessThan(photo.length - 2);
+            var head = Arrays.copyOf(photo, mid);
+            var withSoi = concat(head, bytes(0xFF, 0xD8), Arrays.copyOfRange(photo, mid, photo.length));
+            // EOI가 없는 경우
+            assertThat(PhotoType.of(Arrays.copyOf(withSoi, withSoi.length - 2))).isEmpty();
+            // EOI가 있어도 압축 데이터 안의 SOI에서 이미 정상이 아니다.
+            assertThat(PhotoType.of(withSoi)).isEmpty();
+            // 같은 자리에 SOI가 없는 원본은 받는다.
+            assertThat(typeOf(photo)).isEqualTo(PhotoType.JPEG);
+        }
+    }
+
+    @Test
     void doesNotRejectOnWhatItDoesNotUnderstand() {
         // 모르는 마커, 마커 자리에 마커가 아닌 바이트, 길이 필드가 이상한 세그먼트는 거절 근거가 아니다.
         assertThat(typeOf(bytes(0xFF, 0xD8, 0xFF, 0x02, 1, 2, 3))).isEqualTo(PhotoType.JPEG);
+        // 압축 데이터 밖(마커 자리)의 SOI는 위치를 모르는 구조로 보고 받는다. 거절하는 것은 압축 데이터 안의 SOI뿐이다.
+        assertThat(typeOf(bytes(0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x02, 0xFF, 0xD8))).isEqualTo(PhotoType.JPEG);
         assertThat(typeOf(bytes(0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10, 'J', 'F', 'I', 'F', 0, 1, 1, 0, 0, 1, 0, 1, 0, 0,
                 0x12, 0x34))).isEqualTo(PhotoType.JPEG);
         assertThat(typeOf(bytes(0xFF, 0xD8, 0xFF, 0xFE, 0x00, 0x01, 0x00))).isEqualTo(PhotoType.JPEG);
