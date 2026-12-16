@@ -34,6 +34,8 @@ import team.dresscode.domain.design.service.DesignService;
 import team.dresscode.domain.design.service.ImageGenerator;
 import team.dresscode.domain.design.service.ImageGenerator.GeneratedImage;
 import team.dresscode.domain.hall.service.HallService;
+import team.dresscode.domain.taste.repository.Preference;
+import team.dresscode.domain.taste.service.TasteFeedbackService;
 import team.dresscode.domain.tour.service.FittingFileCleanup;
 import tools.jackson.databind.ObjectMapper;
 
@@ -71,6 +73,7 @@ class WithdrawalApiTest {
     @Autowired FittingFileCleanup cleanup;
     @Autowired HallService halls;
     @Autowired DesignService designs;
+    @Autowired TasteFeedbackService feedbacks;
     @Autowired TransactionTemplate transaction;
     @MockitoSpyBean ImageStorage storage;
     @MockitoBean ImageGenerator generator;
@@ -440,6 +443,56 @@ class WithdrawalApiTest {
             });
             for (var pending : saves) {
                 var response = pending.get(10, TimeUnit.SECONDS);
+                assertThat(response.getStatus()).isEqualTo(401);
+                assertThat(response.getContentAsString()).contains("AUTH4012");
+            }
+        } finally {
+            executor.shutdownNow();
+        }
+        assertThat(rows(leaving)).containsOnly(0);
+    }
+
+    /** 탈퇴가 먼저 끝난 회원의 취향 평가도 FK 위반 500이 아니라 401 AUTH4012다. */
+    @Test
+    void tasteFeedbackSaveAfterWithdrawalIsUnauthorized() {
+        long gone = db.queryForObject("SELECT COALESCE(MAX(user_id), 0) + 1000 FROM users", Long.class);
+        long curated = db.queryForObject("SELECT MAX(design_id) FROM dress_designs WHERE kind = 'CURATED'", Long.class);
+
+        assertThatThrownBy(() -> feedbacks.save(gone, curated, Preference.LIKE))
+                .isInstanceOfSatisfying(ApiException.class, e -> {
+                    assertThat(e.status().value()).isEqualTo(401);
+                    assertThat(e.code()).isEqualTo("AUTH4012");
+                });
+        assertThat(db.queryForObject("SELECT COUNT(*) FROM taste_feedback WHERE user_id = ?", Integer.class, gone)).isZero();
+    }
+
+    /** 탈퇴가 회원 행을 잠근 동안 들어온 취향 평가는 새로 저장하든 덮어쓰든 기다렸다가 401을 받는다. */
+    @Test
+    void tasteFeedbackSaveWaitsForWithdrawal() throws Exception {
+        var leaving = member();
+        // member()는 첫 번째 기본 이미지에만 평가를 남긴다.
+        long rated = db.queryForObject("SELECT MIN(design_id) FROM dress_designs WHERE kind = 'CURATED'", Long.class);
+        long unrated = db.queryForObject("SELECT MAX(design_id) FROM dress_designs WHERE kind = 'CURATED'", Long.class);
+        assertThat(unrated).isNotEqualTo(rated);
+        var executor = Executors.newFixedThreadPool(2);
+        try {
+            var saves = transaction.execute(status -> {
+                db.queryForList("SELECT user_id FROM users WHERE user_id = ? FOR UPDATE", leaving.id());
+                var pending = List.of(unrated, rated).stream().map(design -> executor.submit(() -> mvc.perform(
+                        post("/feedbacks").header("Authorization", leaving.token())
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content("{\"designId\":%d,\"preference\":\"DISLIKE\"}".formatted(design)))
+                        .andReturn().getResponse())).toList();
+                for (var save : pending) {
+                    assertThatThrownBy(() -> save.get(1, TimeUnit.SECONDS)).isInstanceOf(TimeoutException.class);
+                }
+                db.update("DELETE FROM fitting_photos WHERE user_id = ?", leaving.id());
+                db.update("DELETE FROM fitting_records WHERE user_id = ?", leaving.id());
+                db.update("DELETE FROM users WHERE user_id = ?", leaving.id());
+                return pending;
+            });
+            for (var save : saves) {
+                var response = save.get(10, TimeUnit.SECONDS);
                 assertThat(response.getStatus()).isEqualTo(401);
                 assertThat(response.getContentAsString()).contains("AUTH4012");
             }
