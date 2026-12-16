@@ -17,9 +17,6 @@ services:
       OPENAI_API_KEY: ${OPENAI_API_KEY:?set OPENAI_API_KEY}
       PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:?set PUBLIC_BASE_URL}
       STORAGE_DIR: /app/storage
-      # 저장 공간 여유가 이 값보다 적으면 사진 업로드, 더 낮은 값보다 적으면 이미지 생성을 거절한다. .env로 바꾼다.
-      STORAGE_MIN_FREE_PHOTO: ${STORAGE_MIN_FREE_PHOTO:-2GB}
-      STORAGE_MIN_FREE_GENERATION: ${STORAGE_MIN_FREE_GENERATION:-1GB}
     volumes:
       - api_storage:/app/storage
     restart: unless-stopped

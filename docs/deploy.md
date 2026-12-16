@@ -181,14 +181,8 @@ aws s3 sync dist s3://<버킷> --exclude "assets/*" --cache-control "no-cache"
 | 1GB 이상 2GB 미만 | **거절** (`503 MEDIA5031`) | 받음 |
 | 1GB 미만 | 거절 | **거절** (작업이 `FAILED`, `errorCode`는 `GENERATION_FAILED`) |
 
-- 사진은 올리려는 파일의 크기를 뺀 뒤에도 2GB가 남아야 받는다. 거절 기준은 `.env`의 `STORAGE_MIN_FREE_PHOTO`(기본 `2GB`)와 `STORAGE_MIN_FREE_GENERATION`(기본 `1GB`)로 바꾸고 API를 다시 만든다.
-- **`.env`만 고치면 효과가 없다.** 이 값을 컨테이너에 넘기는 곳이 `compose.yaml`이라, 서버에 있는 예전 `compose.yaml`은 `.env`의 값을 무시하고 기본값(2GB/1GB)으로 동작한다.
-
-**이 기능을 처음 배포할 때** (사전 확인)
-1. 운영 서버의 `~/dresscode`에서 `df -h /`로 여유가 2GB를 넘는지 확인한다. 2GB 이하이면 거절 기준을 낮추지 않고 배포하면 배포 직후부터 사진 업로드가 모두 거절된다.
-2. 새 `compose.yaml`을 서버에 복사한다. (`.env`보다 먼저. [설정 파일이나 서버 스크립트가 바뀔 때](#설정-파일이나-서버-스크립트가-바뀔-때)) 이 변경이 들어간 병합의 자동 배포는 `CONFIG_MISMATCH`로 실패하며 서버는 그대로다.
-3. 기준을 낮춰야 하면 `.env`에 `STORAGE_MIN_FREE_PHOTO`, `STORAGE_MIN_FREE_GENERATION`을 추가한다. 사진 기준은 생성 기준보다 높게 둔다(사진을 먼저 막아 생성이 쓸 공간을 남기기 위해서다).
-4. Actions의 Deploy를 다시 실행한다.
+- 사진은 올리려는 파일의 크기를 뺀 뒤에도 2GB가 남아야 받는다.
+- 기준은 기본값(사진 2GB, 생성 1GB)이다. 바꾸려면 `compose.yaml`에 환경 변수 매핑을 추가하는 별도 변경이 필요하다.
 - 여유가 거절 기준보다 적으면 앱이 10분마다 WARN 로그를 남긴다. 거절 중인지 확인한다.
   ```bash
   sudo docker compose logs --since 1h api | grep '저장 공간'
