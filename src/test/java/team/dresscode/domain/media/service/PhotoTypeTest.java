@@ -199,6 +199,14 @@ class PhotoTypeTest {
     }
 
     @Test
+    void rejectsPngWhoseIendHasData() {
+        // 데이터와 CRC가 파일 안에 모두 있어도 IEND의 길이가 0이 아니면 거절한다.
+        var withoutIend = Arrays.copyOf(PNG, PNG.length - 12);
+        var iend = bytes(0, 0, 0, 1, 'I', 'E', 'N', 'D', 7, 1, 2, 3, 4);
+        assertThat(PhotoType.of(concat(withoutIend, iend))).isEmpty();
+    }
+
+    @Test
     void comparesTheWebpRiffSizeWithTheActualLength() {
         var larger = WEBP.clone();
         larger[4] = (byte) (larger[4] + 1);

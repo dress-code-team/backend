@@ -148,7 +148,7 @@ enum PhotoType {
                 return true;
             }
             if (c[pos + 4] == 'I' && c[pos + 5] == 'E' && c[pos + 6] == 'N' && c[pos + 7] == 'D') {
-                return false;
+                return length != 0; // 명세상 IEND의 데이터 길이는 0이다. 아니면 손상된 것으로 본다.
             }
             pos = (int) end;
         }
