@@ -60,7 +60,16 @@ public class DressPromptBuilder {
             "무릎|종아리|허벅지|미니(?!멀)|미디|숏|쇼트|mini(?!mal)|midi|short|knee", Pattern.CASE_INSENSITIVE);
     /** 무엇을 줄이는지 함께 봐야 하는 표현. "기장을 길게"에 붙지 않게 길이만 뜻하는 말은 넣지 않는다. */
     private static final Pattern SHORTEN_WORDS = Pattern.compile("짧|줄여|줄이");
-    private static final Pattern SKIRT_WORDS = Pattern.compile("치마|스커트|드레스|밑단");
+    private static final Pattern SKIRT_WORDS = Pattern.compile(
+            "치마|스커트|드레스|밑단|기장|skirt|dress|\\bhem", Pattern.CASE_INSENSITIVE);
+    private static final String OTHER_PART =
+            "(?:소매|리본|베일|재킷|자켓|볼레로|케이프|장갑|어깨|허리|sleeves?|ribbon|bow|veil|jacket|bolero|cape|gloves?)";
+    private static final Pattern OTHER_PARTS = Pattern.compile(OTHER_PART, Pattern.CASE_INSENSITIVE);
+    /** "미니 리본", "소매를 짧게"처럼 다른 부분의 크기를 말한 구절. */
+    private static final Pattern OTHER_PART_SIZE = Pattern.compile(
+            "(?:숏|쇼트|미니|짧은|short|mini)\\s*" + OTHER_PART
+                    + "|" + OTHER_PART + "\\s*(?:길이)?[를을은는도만]?\\s*(?:더|좀|조금)?\\s*(?:짧|줄여|줄이|숏|short)",
+            Pattern.CASE_INSENSITIVE);
 
     /** "분류:코드"별 영어 표현. 여기에 없는 태그는 코드를 풀어서 쓴다. */
     private static final Map<String, String> PHRASES = Map.ofEntries(
@@ -126,11 +135,12 @@ public class DressPromptBuilder {
         return prompt.toString();
     }
 
-    /** "소매를 짧게"처럼 소매만 말한 글은 뺀다. */
+    /** 소매나 리본처럼 다른 부분을 말한 글은 치마 이야기가 함께 있을 때만 치마를 줄인다. */
     private static boolean asksForShorterSkirt(String freeText) {
-        return HEM_WORDS.matcher(freeText).find()
-                || SHORTEN_WORDS.matcher(freeText).find()
-                        && (!freeText.contains("소매") || SKIRT_WORDS.matcher(freeText).find());
+        var text = OTHER_PART_SIZE.matcher(freeText).replaceAll(" ");
+        var mentionsShortLength = HEM_WORDS.matcher(text).find() || SHORTEN_WORDS.matcher(text).find();
+        return mentionsShortLength
+                && (!OTHER_PARTS.matcher(freeText).find() || SKIRT_WORDS.matcher(text).find());
     }
 
     private static String phrase(StyleTag tag) {
