@@ -3,6 +3,7 @@ package team.dresscode.domain.design.service;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.regex.Pattern;
 
 import org.springframework.stereotype.Component;
 
@@ -21,6 +22,40 @@ public class DressPromptBuilder {
             "Full-length front view, centered, the whole dress visible from top to hem.",
             "Plain pale pink studio background, even soft lighting, no props, no text, no logo.",
             "No real person and no human face.");
+
+    /**
+     * 기타 글로 치마 길이를 줄일 때의 기준. 적지 않으면 길이가 애매해지고, 짧은 치마 아래가 비어 드레스가 떠 보인다.
+     * 다리가 있는 마네킹은 어색하게 그려져서, 긴 드레스와 같은 상체 마네킹에 원목 스탠드를 보이게 한다.
+     * 다른 요청에 붙이면 긴 드레스에도 기둥이 보이므로 치마를 줄여 달라는 글로 보일 때만 붙인다(asksForShorterSkirt).
+     */
+    private static final String HEM_LENGTH = String.join(" ",
+            "Only if the customer asks for a shorter skirt or hem, these rules override everything above,",
+            "including the silhouette and the rule to keep the mannequin unchanged.",
+            "Measure the hem along the distance from the shoulders down to the floor:",
+            "short or mini (숏, 미니, 짧게) ends halfway down;",
+            "knee length (무릎) ends two thirds of the way down;",
+            "midi (미디, 종아리) ends three quarters of the way down.",
+            "The shorter skirt must look designed at that length, not like a long dress that was cut off:",
+            "balanced proportions, graceful volume and soft, evenly spaced folds,",
+            "with a couture-finished hem that is smooth, level and neatly turned under, with a fine, crisp edge.",
+            "A lace skirt ends in a delicate scalloped lace edge instead.",
+            "Do not add other decoration to the hem unless the customer asks for it.",
+            "The mannequin stays the same classic cream fabric dress form, with a small turned wooden finial on the neck cap,",
+            "and has no legs, no feet and no shoes.",
+            "Below the hem show only its stand, centered under the skirt: one slim, elegantly turned pole",
+            "and a low tripod base with gently curved feet, all in warm natural light oak with a matte finish.",
+            "No metal parts. The stand is refined and understated, like in a high-end bridal atelier,",
+            "and rests on the floor with a soft shadow.",
+            "Show everything from the finial to the whole base, with empty space around it.",
+            "A request about sleeves or other parts is not about the skirt length.",
+            "If the customer does not ask for a shorter skirt, the hem must reach the floor and hide the pole and base.");
+
+    /** 그 자체로 짧은 치마 길이를 뜻하는 표현. "미니멀"은 길이가 아니다. */
+    private static final Pattern HEM_WORDS = Pattern.compile(
+            "무릎|종아리|허벅지|미니(?!멀)|미디|숏|쇼트|mini(?!mal)|midi|short|knee", Pattern.CASE_INSENSITIVE);
+    /** 무엇을 줄이는지 함께 봐야 하는 표현. "기장을 길게"에 붙지 않게 길이만 뜻하는 말은 넣지 않는다. */
+    private static final Pattern SHORTEN_WORDS = Pattern.compile("짧|줄여|줄이");
+    private static final Pattern SKIRT_WORDS = Pattern.compile("치마|스커트|드레스|밑단");
 
     /** "분류:코드"별 영어 표현. 여기에 없는 태그는 코드를 풀어서 쓴다. */
     private static final Map<String, String> PHRASES = Map.ofEntries(
@@ -55,6 +90,8 @@ public class DressPromptBuilder {
 
     /** 고르지 않은 분류는 프롬프트에 넣지 않는다. */
     public String build(List<StyleTag> tags, String freeText) {
+        var hasFreeText = freeText != null && !freeText.isBlank();
+        var shortened = hasFreeText && asksForShorterSkirt(freeText);
         var features = new ArrayList<String>();
         for (var category : CATEGORY_ORDER) {
             tags.stream()
@@ -67,15 +104,25 @@ public class DressPromptBuilder {
         if (!features.isEmpty()) {
             prompt.append(" The dress has ").append(String.join(", ", features)).append(".");
         }
-        if (freeText != null && !freeText.isBlank()) {
+        if (hasFreeText) {
             // 태그보다 뒤에 두고 "반드시 보이게"를 적어야 작은 장식 요청이 빠지지 않는다.
             prompt.append(" The customer also asked for this detail, written in Korean: \"")
                     .append(freeText.strip().replace("\"", "'")).append("\".")
                     .append(" This detail is required: draw it on the dress so that it is clearly visible,")
                     .append(" on the closest matching part of the dress if the exact part is missing.")
                     .append(" Apply it to the dress only and keep the mannequin, background and framing unchanged.");
+            if (shortened) {
+                prompt.append(" ").append(HEM_LENGTH);
+            }
         }
         return prompt.toString();
+    }
+
+    /** "소매를 짧게"처럼 소매만 말한 글은 뺀다. */
+    private static boolean asksForShorterSkirt(String freeText) {
+        return HEM_WORDS.matcher(freeText).find()
+                || SHORTEN_WORDS.matcher(freeText).find()
+                        && (!freeText.contains("소매") || SKIRT_WORDS.matcher(freeText).find());
     }
 
     private static String phrase(StyleTag tag) {
