@@ -265,8 +265,6 @@ class TasteReportIntegrationTest {
         assertThat(data.at("/translations/0/term").asString()).contains("비즈");
         assertThat(data.path("requestSentence").asString()).contains("비즈");
 
-        // 이전 평가를 그대로 돌려줘도 현재 입력에는 없으므로 실패해야 한다.
-        finished(accepted(), "FAILED");
         responseCode = 503;
         finished(accepted(), "FAILED");
         assertThat(db.queryForObject(select, String.class, id)).isEqualTo(original);
@@ -274,6 +272,18 @@ class TasteReportIntegrationTest {
         quote = "";
         db.update("DELETE FROM user_halls WHERE user_id = ?", owner);
         finished(accepted(), "SUCCEEDED");
+    }
+
+    @Test
+    void dropsOnlyWordsMissingFromReviews() throws Exception {
+        // 평가 글 없이 태그만 고르면 AI가 태그를 내가 쓴 말로 돌려주기도 한다.
+        fitting(null);
+        quote = "A라인";
+        long id = accepted();
+        finished(id, "SUCCEEDED");
+        read(id).andExpect(jsonPath("$.data.result.translations").isEmpty())
+                .andExpect(jsonPath("$.data.result.likedTags[0]").value("비즈"))
+                .andExpect(jsonPath("$.data.result.requestSentence").value("비즈 장식이 있는 드레스를 보여 주세요."));
     }
 
     @Test
