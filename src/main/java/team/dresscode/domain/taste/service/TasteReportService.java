@@ -104,8 +104,7 @@ public class TasteReportService implements ApplicationRunner {
             if (!reports.start(job.id())) {
                 return;
             }
-            var result = analyzer.analyze(job.input());
-            result.validate(job.input());
+            var result = analyzer.analyze(job.input()).verified(job.input());
             reports.succeed(job.id(), json.writeValueAsString(result));
         } catch (RuntimeException failure) {
             // API 응답 본문이나 평가 원문이 로그에 남지 않도록 예외 종류만 기록한다.
