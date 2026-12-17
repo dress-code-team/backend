@@ -83,7 +83,9 @@ public class DesignController {
     @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "404", description = "DESIGN404: 디자인이 없거나 다른 사람의 디자인",
             content = @Content(schema = @Schema(implementation = ApiResponse.class)))
     public ApiResponse<DesignDetailResponse> find(@PathVariable Long designId) {
+        var userId = currentUser.currentUserId();
+        var design = designQueryService.find(userId, designId);
         return ApiResponse.ok("요청에 성공했습니다.",
-                DesignDetailResponse.from(designQueryService.find(currentUser.currentUserId(), designId)));
+                DesignDetailResponse.from(design, designQueryService.remainingGenerations(userId, design)));
     }
 }
