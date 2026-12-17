@@ -1,5 +1,6 @@
 package team.dresscode.domain.design.repository;
 
+import java.time.Instant;
 import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
@@ -36,6 +37,19 @@ public interface ImageGenerationJobRepository extends JpaRepository<ImageGenerat
 
     Optional<ImageGenerationJob> findFirstByUserIdAndInputDesignIdAndStatusInOrderByIdDesc(
             Long userId, Long inputDesignId, List<JobStatus> statuses);
+
+    /** 성공했거나 만드는 중인 기본 시안(BASE) 작업 수. activeAfter보다 먼저 접수돼 멈춘 작업은 빼고 센다. */
+    @Query("""
+            SELECT COUNT(job) FROM ImageGenerationJob job, DressDesign input
+            WHERE input.id = job.inputDesignId
+              AND job.userId = :userId
+              AND input.usage = team.dresscode.domain.design.repository.DesignUsage.BASE
+              AND (job.status = team.dresscode.domain.design.repository.JobStatus.SUCCEEDED
+                OR (job.status IN (team.dresscode.domain.design.repository.JobStatus.PENDING,
+                        team.dresscode.domain.design.repository.JobStatus.RUNNING)
+                    AND job.createdAt >= :activeAfter))
+            """)
+    long countBaseInUse(Long userId, Instant activeAfter);
 
     /** 가장 최근에 성공한 작업부터. 완료 시각이 같으면 나중에 만든 작업이 앞에 온다. */
     @Query("""

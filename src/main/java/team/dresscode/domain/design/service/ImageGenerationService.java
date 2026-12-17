@@ -20,11 +20,12 @@ import team.dresscode.common.response.ApiException;
 import team.dresscode.common.response.ErrorCode;
 import team.dresscode.common.storage.ImageStorage;
 import team.dresscode.domain.design.repository.DesignKind;
+import team.dresscode.domain.design.repository.DesignUsage;
 import team.dresscode.domain.design.repository.DressDesignRepository;
 import team.dresscode.domain.design.repository.ImageGenerationJob;
 import team.dresscode.domain.design.repository.ImageGenerationJobRepository;
 import team.dresscode.domain.design.repository.JobStatus;
-import team.dresscode.domain.member.service.MemberLock;
+import team.dresscode.domain.member.repository.UserRepository;
 
 @Service
 public class ImageGenerationService {
@@ -39,12 +40,14 @@ public class ImageGenerationService {
     private final Executor executor;
     private final TransactionTemplate transaction;
     private final Duration stuckAfter;
-    private final MemberLock members;
+    private final UserRepository users;
+    private final BaseGenerationLimit baseLimit;
 
     public ImageGenerationService(ImageGenerationJobRepository jobs, DressDesignRepository designs,
             ImageGenerationWorker worker, ImageStorage storage,
             @Qualifier("imageGenerationExecutor") Executor executor, TransactionTemplate transaction,
-            @Value("${image-generation.stuck-after}") Duration stuckAfter, MemberLock members) {
+            @Value("${image-generation.stuck-after}") Duration stuckAfter, UserRepository users,
+            BaseGenerationLimit baseLimit) {
         this.jobs = jobs;
         this.designs = designs;
         this.worker = worker;
@@ -52,7 +55,8 @@ public class ImageGenerationService {
         this.executor = executor;
         this.transaction = transaction;
         this.stuckAfter = stuckAfter;
-        this.members = members;
+        this.users = users;
+        this.baseLimit = baseLimit;
     }
 
     /** 한 번에 두 장까지 만들고 나머지는 차례를 기다린다. */
@@ -98,7 +102,8 @@ public class ImageGenerationService {
     private Requested accept(Long userId, Long inputDesignId, String requestKey) {
         // 회원 행을 가장 먼저 잠근다. 탈퇴는 회원 행을 잠근 뒤 디자인 행을 지우므로, 디자인 행을 먼저 잠그면
         // 작업 insert의 외래 키 검사와 탈퇴가 서로 기다리는 교착이 난다(MySQL 9.7에서 재현). 탈퇴가 먼저면 401이다.
-        if (!members.hold(userId)) {
+        // 공유 잠금이면 서로 다른 입력으로 동시에 온 요청이 함께 횟수 확인을 통과하므로 한 번에 하나씩 지나가게 한다.
+        if (!users.lock(userId)) {
             throw new ApiException(ErrorCode.AUTH4012);
         }
         // 그다음 디자인 행을 잡는다. 다른 조회를 먼저 하면 그 시점의 스냅샷으로 읽게 돼서(REPEATABLE READ),
@@ -121,6 +126,9 @@ public class ImageGenerationService {
             // 이 requestKey도 그 작업의 것으로 적어 둔다. 작업이 끝난 뒤 같은 키가 다시 와도 새로 만들지 않는다.
             jobs.addExtraRequestKey(userId, requestKey, inProgress.getId());
             return new Requested(toResult(inProgress), false);
+        }
+        if (input.getUsage() == DesignUsage.BASE) {
+            baseLimit.check(userId);
         }
         var job = jobs.saveAndFlush(new ImageGenerationJob(userId, inputDesignId, requestKey));
         return new Requested(

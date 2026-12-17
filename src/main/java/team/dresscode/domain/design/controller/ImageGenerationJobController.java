@@ -44,6 +44,9 @@ public class ImageGenerationJobController {
     @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "404",
             description = "DESIGN404: 입력 디자인이 없거나 내 것이 아님",
             content = @Content(schema = @Schema(implementation = ApiResponse.class)))
+    @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "429",
+            description = "DESIGN429: 기본 시안을 만들 수 있는 횟수를 모두 씀",
+            content = @Content(schema = @Schema(implementation = ApiResponse.class)))
     public ResponseEntity<ApiResponse<ImageGenerationJobAcceptedResponse>> create(
             @Valid @RequestBody CreateImageGenerationJobRequest request) {
         var requested = service.request(currentUser.currentUserId(), request.inputDesignId(), request.requestKey());

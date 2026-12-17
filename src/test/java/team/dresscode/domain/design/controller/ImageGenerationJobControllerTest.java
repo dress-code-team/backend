@@ -450,6 +450,86 @@ class ImageGenerationJobControllerTest {
                 .containsEntry("status", "FAILED").containsEntry("error_code", "INTERRUPTED");
     }
 
+    private long generateBase() throws Exception {
+        long jobId = jobIdOf(request(builderInput("BASE", "[11]"), key()).andExpect(status().isAccepted()));
+        waitUntilFinished(jobId);
+        return jobId;
+    }
+
+    @Test
+    void allowsFiveEditsAfterFirstBaseDesignThenRejects() throws Exception {
+        long lastJob = 0;
+        for (int remaining = 5; remaining >= 0; remaining--) {
+            lastJob = generateBase();
+            long result = db.queryForObject("SELECT result_design_id FROM image_generation_jobs WHERE job_id = ?",
+                    Long.class, lastJob);
+            mvc.perform(get("/designs/" + result).header("Authorization", bearer()))
+                    .andExpect(jsonPath("$.data.remainingGenerations").value(remaining));
+        }
+
+        request(builderInput("BASE", "[11]"), key())
+                .andExpect(status().isTooManyRequests())
+                .andExpect(jsonPath("$.code").value("DESIGN429"));
+        // 이미 접수된 요청을 다시 보내는 것은 새로 만들지 않으므로 막지 않는다.
+        var sent = db.queryForMap("SELECT input_design_id, request_key FROM image_generation_jobs WHERE job_id = ?", lastJob);
+        request(((Number) sent.get("input_design_id")).longValue(), (String) sent.get("request_key"))
+                .andExpect(status().isOk());
+        // 피팅 이미지는 세지 않는다.
+        waitUntilFinished(jobIdOf(request(builderInput("FITTING", "[11]"), key()).andExpect(status().isAccepted())));
+        verify(generator, times(7)).generate(anyString());
+    }
+
+    @Test
+    void doesNotCountFailedFittingOrOtherMembersJobs() throws Exception {
+        when(generator.generate(anyString())).thenThrow(
+                new ImageGenerationException(ImageGenerationException.GENERATION_FAILED, "실패", null));
+        for (int i = 0; i < 6; i++) {
+            generateBase();
+        }
+        doReturn(IMAGE).when(generator).generate(anyString());
+        waitUntilFinished(jobIdOf(request(builderInput("FITTING", "[11]"), key())));
+        var me = user;
+        user = otherUser;
+        generateBase();
+        user = me;
+
+        long jobId = generateBase();
+        long result = db.queryForObject("SELECT result_design_id FROM image_generation_jobs WHERE job_id = ?",
+                Long.class, jobId);
+        mvc.perform(get("/designs/" + result).header("Authorization", bearer()))
+                .andExpect(jsonPath("$.data.remainingGenerations").value(5));
+    }
+
+    @Test
+    void acceptsOnlyTheLastOneWhenDifferentInputsArriveAtTheSameTime() throws Exception {
+        for (int i = 0; i < 5; i++) {
+            generateBase();
+        }
+        int count = 6;
+        var inputs = new ArrayList<Long>();
+        for (int i = 0; i < count; i++) {
+            inputs.add(builderInput("BASE", "[11]"));
+        }
+        var start = new CountDownLatch(1);
+        var statuses = new ArrayList<Integer>();
+        try (var pool = Executors.newFixedThreadPool(count)) {
+            var sent = new ArrayList<Future<Integer>>();
+            for (var input : inputs) {
+                sent.add(pool.submit(() -> {
+                    start.await();
+                    return request(input, key()).andReturn().getResponse().getStatus();
+                }));
+            }
+            start.countDown();
+            for (var one : sent) {
+                statuses.add(one.get(20, TimeUnit.SECONDS));
+            }
+        }
+        assertThat(statuses).containsOnly(202, 429).containsOnlyOnce(202);
+        db.queryForList("SELECT job_id FROM image_generation_jobs WHERE user_id = ?", Long.class, user)
+                .forEach(this::waitUntilFinished);
+    }
+
     @Test
     void requiresLogin() throws Exception {
         mvc.perform(post("/image-generation-jobs").contentType(MediaType.APPLICATION_JSON)

@@ -30,13 +30,15 @@ public class DesignQueryService {
     private final ImageGenerationJobRepository jobs;
     private final StyleTagReader styleTags;
     private final ImageStorage storage;
+    private final BaseGenerationLimit baseLimit;
 
     DesignQueryService(DressDesignRepository designs, ImageGenerationJobRepository jobs,
-            StyleTagReader styleTags, ImageStorage storage) {
+            StyleTagReader styleTags, ImageStorage storage, BaseGenerationLimit baseLimit) {
         this.designs = designs;
         this.jobs = jobs;
         this.styleTags = styleTags;
         this.storage = storage;
+        this.baseLimit = baseLimit;
     }
 
     /** 기본 이미지(CURATED)는 누구나, 빌더 입력과 생성된 이미지는 만든 사람만 본다. */
@@ -51,6 +53,13 @@ public class DesignQueryService {
         var input = jobs.findByResultDesignIdIn(List.of(design.getId())).stream().findFirst()
                 .flatMap(job -> designs.findById(job.getInputDesignId()));
         return detail(design, input.orElse(null));
+    }
+
+    /** 내 기본 시안을 앞으로 더 만들 수 있는 횟수. 만들어진 기본 시안이 아니면 null이다. */
+    @Transactional(readOnly = true)
+    public Integer remainingGenerations(Long userId, DesignDetail design) {
+        return design.kind() == DesignKind.GENERATED && design.usage() == DesignUsage.BASE
+                ? baseLimit.remaining(userId) : null;
     }
 
     /** 성공한 작업으로 만든 내 이미지를 최근에 끝난 작업부터. usage가 null이면 전체다. */
