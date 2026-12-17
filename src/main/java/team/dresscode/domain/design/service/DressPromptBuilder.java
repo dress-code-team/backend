@@ -50,6 +50,11 @@ public class DressPromptBuilder {
             "A request about sleeves or other parts is not about the skirt length.",
             "If the customer does not ask for a shorter skirt, the hem must reach the floor and hide the pole and base.");
 
+    private static final String MERMAID = "a mermaid silhouette fitted through the hips and flaring below the knee";
+    /** 무릎 아래에서 퍼진다고 적으면 짧게 해 달라고 해도 종아리까지 내려온다. */
+    private static final String SHORT_MERMAID =
+            "a short mermaid silhouette fitted through the hips, with a brief flounce flaring from the upper thigh";
+
     /** 그 자체로 짧은 치마 길이를 뜻하는 표현. "미니멀"은 길이가 아니다. */
     private static final Pattern HEM_WORDS = Pattern.compile(
             "무릎|종아리|허벅지|미니(?!멀)|미디|숏|쇼트|mini(?!mal)|midi|short|knee", Pattern.CASE_INSENSITIVE);
@@ -61,7 +66,7 @@ public class DressPromptBuilder {
     private static final Map<String, String> PHRASES = Map.ofEntries(
             Map.entry("SILHOUETTE:A_LINE", "an A-line silhouette that flares gently from the waist"),
             Map.entry("SILHOUETTE:BALL_GOWN", "a ball gown silhouette with a full, voluminous skirt"),
-            Map.entry("SILHOUETTE:MERMAID", "a mermaid silhouette fitted through the hips and flaring below the knee"),
+            Map.entry("SILHOUETTE:MERMAID", MERMAID),
             Map.entry("SILHOUETTE:SLIM", "a slim sheath silhouette that falls straight along the body"),
             Map.entry("SILHOUETTE:EMPIRE", "an empire silhouette with the skirt falling from just below the bust"),
             Map.entry("MATERIAL:SILK", "smooth silk fabric with a soft natural sheen"),
@@ -98,6 +103,9 @@ public class DressPromptBuilder {
                     .filter(tag -> tag.categoryCode().equals(category))
                     .findFirst()
                     .ifPresent(tag -> features.add(phrase(tag)));
+        }
+        if (shortened) {
+            features.replaceAll(feature -> feature.equals(MERMAID) ? SHORT_MERMAID : feature);
         }
 
         var prompt = new StringBuilder(FIXED_SCENE);
