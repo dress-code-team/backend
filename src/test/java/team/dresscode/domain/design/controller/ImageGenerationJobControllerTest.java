@@ -457,9 +457,9 @@ class ImageGenerationJobControllerTest {
     }
 
     @Test
-    void allowsFiveEditsAfterFirstBaseDesignThenRejects() throws Exception {
+    void allowsTenEditsAfterFirstBaseDesignThenRejects() throws Exception {
         long lastJob = 0;
-        for (int remaining = 5; remaining >= 0; remaining--) {
+        for (int remaining = 10; remaining >= 0; remaining--) {
             lastJob = generateBase();
             long result = db.queryForObject("SELECT result_design_id FROM image_generation_jobs WHERE job_id = ?",
                     Long.class, lastJob);
@@ -476,14 +476,14 @@ class ImageGenerationJobControllerTest {
                 .andExpect(status().isOk());
         // 피팅 이미지는 세지 않는다.
         waitUntilFinished(jobIdOf(request(builderInput("FITTING", "[11]"), key()).andExpect(status().isAccepted())));
-        verify(generator, times(7)).generate(anyString());
+        verify(generator, times(12)).generate(anyString());
     }
 
     @Test
     void doesNotCountFailedFittingOrOtherMembersJobs() throws Exception {
         when(generator.generate(anyString())).thenThrow(
                 new ImageGenerationException(ImageGenerationException.GENERATION_FAILED, "실패", null));
-        for (int i = 0; i < 6; i++) {
+        for (int i = 0; i < 11; i++) {
             generateBase();
         }
         doReturn(IMAGE).when(generator).generate(anyString());
@@ -497,12 +497,12 @@ class ImageGenerationJobControllerTest {
         long result = db.queryForObject("SELECT result_design_id FROM image_generation_jobs WHERE job_id = ?",
                 Long.class, jobId);
         mvc.perform(get("/designs/" + result).header("Authorization", bearer()))
-                .andExpect(jsonPath("$.data.remainingGenerations").value(5));
+                .andExpect(jsonPath("$.data.remainingGenerations").value(10));
     }
 
     @Test
     void acceptsOnlyTheLastOneWhenDifferentInputsArriveAtTheSameTime() throws Exception {
-        for (int i = 0; i < 5; i++) {
+        for (int i = 0; i < 10; i++) {
             generateBase();
         }
         int count = 6;
