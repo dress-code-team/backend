@@ -4,8 +4,8 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.ThreadLocalRandom;
 import java.util.function.Function;
-import java.util.random.RandomGenerator;
 import java.util.stream.Collectors;
 
 import org.springframework.data.domain.PageRequest;
@@ -91,7 +91,8 @@ public class DesignQueryService {
         if (limit < 1) {
             throw ApiException.badRequest("limit은 1 이상이어야 합니다.");
         }
-        return CuratedDesignSelector.select(designs.findCuratedWithTags(), limit, RandomGenerator.getDefault()).stream()
+        // 운영은 JRE라 RandomGenerator.getDefault()가 쓰는 jdk.random 모듈이 없다.
+        return CuratedDesignSelector.select(designs.findCuratedWithTags(), limit, ThreadLocalRandom.current()).stream()
                 .map(design -> detail(design, null))
                 .toList();
     }
