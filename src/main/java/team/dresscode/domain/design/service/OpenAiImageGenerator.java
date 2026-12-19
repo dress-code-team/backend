@@ -45,6 +45,7 @@ class OpenAiImageGenerator implements ImageGenerator {
 
     private final RestClient client;
     private final String uri;
+    private final String editUri;
     private final String apiKey;
     private final String model;
     private final String size;
@@ -70,6 +71,7 @@ class OpenAiImageGenerator implements ImageGenerator {
             String quality, String outputFormat, int outputCompression) {
         this.client = builder.build();
         this.uri = baseUrl.replaceAll("/+$", "") + "/images/generations";
+        this.editUri = baseUrl.replaceAll("/+$", "") + "/images/edits";
         this.apiKey = apiKey;
         this.model = model;
         this.size = size;
@@ -88,6 +90,20 @@ class OpenAiImageGenerator implements ImageGenerator {
 
     @Override
     public GeneratedImage generate(String prompt) {
+        return call(uri, requestBody(prompt));
+    }
+
+    /** 바탕 그림은 data URL로 함께 보낸다. */
+    @Override
+    public GeneratedImage edit(GeneratedImage base, String prompt) {
+        var body = requestBody(prompt);
+        var type = "jpg".equals(base.extension()) ? "jpeg" : base.extension();
+        body.put("images", List.of(Map.of("image_url",
+                "data:image/" + type + ";base64," + Base64.getEncoder().encodeToString(base.content()))));
+        return call(editUri, body);
+    }
+
+    private GeneratedImage call(String uri, Map<String, Object> body) {
         if (apiKey.isBlank()) {
             throw new ImageGenerationException(NOT_CONFIGURED, "OPENAI_API_KEY is not set", null);
         }
@@ -95,7 +111,7 @@ class OpenAiImageGenerator implements ImageGenerator {
             var generated = client.post().uri(uri)
                     .header("Authorization", "Bearer " + apiKey)
                     .contentType(MediaType.APPLICATION_JSON)
-                    .body(requestBody(prompt))
+                    .body(body)
                     .retrieve()
                     .body(Generated.class);
             if (generated == null || generated.data() == null || generated.data().isEmpty()
