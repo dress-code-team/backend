@@ -67,4 +67,19 @@ class DressPromptBuilderTest {
         assertThat(builder.build(List.of(MERMAID), freeText)).contains("flaring below the knee")
                 .doesNotContain("way down", "light oak");
     }
+
+    @Test
+    void editPromptKeepsTheDressAndCarriesOnlyTheRequest() {
+        var prompt = new DressPromptBuilder().buildEdit(" 허리에 \"리본\" 추가 ");
+
+        assertThat(prompt).startsWith("Edit the attached illustration");
+        assertThat(prompt).contains("change only what the customer asks");
+        assertThat(prompt).contains("\"허리에 '리본' 추가\"");
+        assertThat(prompt).doesNotContain("Measure the hem");
+    }
+
+    @Test
+    void editPromptAddsHemRulesForShorterSkirt() {
+        assertThat(new DressPromptBuilder().buildEdit("치마를 무릎길이로 줄여줘")).contains("Measure the hem");
+    }
 }
