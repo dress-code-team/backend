@@ -28,7 +28,8 @@ public class ImageGenerationWorker implements ApplicationRunner {
     private static final String FOLDER = "designs";
     private static final int FAIL_ATTEMPTS = 3;
 
-    private record Started(long userId, String prompt) {
+    /** baseKey가 있으면 그 그림을 바탕으로 고친다. */
+    private record Started(long userId, String prompt, String editPrompt, String baseKey) {
     }
 
     private final ImageGenerationJobRepository jobs;
@@ -68,7 +69,7 @@ public class ImageGenerationWorker implements ApplicationRunner {
                 throw new ImageGenerationException(ImageGenerationException.GENERATION_FAILED,
                         "저장 공간이 부족해 이미지를 만들지 않습니다.", null);
             }
-            var image = generator.generate(started.prompt());
+            var image = draw(started);
             var imageKey = storage.save(FOLDER, image.extension(), image.content());
             var recorded = false;
             try {
@@ -88,6 +89,16 @@ public class ImageGenerationWorker implements ApplicationRunner {
         }
     }
 
+    /** 바탕 그림 파일을 읽지 못하면 새로 그린다. */
+    private ImageGenerator.GeneratedImage draw(Started started) {
+        var base = started.baseKey() == null ? null : storage.readDesign(started.baseKey()).orElse(null);
+        if (base == null) {
+            return generator.generate(started.prompt());
+        }
+        var extension = started.baseKey().substring(started.baseKey().lastIndexOf('.') + 1);
+        return generator.edit(new ImageGenerator.GeneratedImage(base, extension), started.editPrompt());
+    }
+
     /** 대기 중인 작업만 시작한다. 시작하지 않았으면 null을 돌려준다. */
     private Started start(Long jobId) {
         var job = jobs.findById(jobId).orElse(null);
@@ -100,7 +111,12 @@ public class ImageGenerationWorker implements ApplicationRunner {
                 .filter(Objects::nonNull)
                 .toList();
         job.start();
-        return new Started(job.getUserId(), prompts.build(tags, input.getFreeText()));
+        var text = input.getFreeText();
+        // 고칠 내용을 적지 않았으면 바탕 그림이 있어도 새로 그린다. 같은 그림이 다시 나오지 않게 한다.
+        var base = job.getBaseDesignId() == null || text == null || text.isBlank() ? null
+                : designs.findById(job.getBaseDesignId()).orElse(null);
+        return new Started(job.getUserId(), prompts.build(tags, text),
+                base == null ? null : prompts.buildEdit(text), base == null ? null : base.getImageKey());
     }
 
     /**

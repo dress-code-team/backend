@@ -39,17 +39,19 @@ public class ImageGenerationJobController {
     @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "200",
             description = "같은 requestKey로 다시 보냈거나 같은 입력으로 만드는 중인 작업이 있음. 새로 만들지 않고 기존 작업을 돌려준다 (COMMON200)")
     @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "400",
-            description = "DESIGN4003: 입력 디자인이 빌더 입력이 아님, COMMON400: 값이 없거나 같은 requestKey를 다른 입력에 씀",
+            description = "DESIGN4003: 입력 디자인이 빌더 입력이 아님, COMMON400: 값이 없거나 같은 requestKey를 다른 입력에 씀, "
+                    + "바탕 이미지가 생성 이미지가 아니거나 입력과 용도가 다름",
             content = @Content(schema = @Schema(implementation = ApiResponse.class)))
     @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "404",
-            description = "DESIGN404: 입력 디자인이 없거나 내 것이 아님",
+            description = "DESIGN404: 입력 디자인이나 바탕 이미지가 없거나 내 것이 아님",
             content = @Content(schema = @Schema(implementation = ApiResponse.class)))
     @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "429",
             description = "DESIGN429: 기본 시안을 만들 수 있는 횟수를 모두 씀",
             content = @Content(schema = @Schema(implementation = ApiResponse.class)))
     public ResponseEntity<ApiResponse<ImageGenerationJobAcceptedResponse>> create(
             @Valid @RequestBody CreateImageGenerationJobRequest request) {
-        var requested = service.request(currentUser.currentUserId(), request.inputDesignId(), request.requestKey());
+        var requested = service.request(currentUser.currentUserId(), request.inputDesignId(), request.requestKey(),
+                request.baseDesignId());
         var data = ImageGenerationJobAcceptedResponse.from(requested.job());
         return requested.created()
                 ? ResponseEntity.status(HttpStatus.ACCEPTED).body(ApiResponse.accepted(data))

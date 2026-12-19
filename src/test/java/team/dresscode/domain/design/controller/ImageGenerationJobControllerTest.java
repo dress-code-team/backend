@@ -581,4 +581,68 @@ class ImageGenerationJobControllerTest {
         waitUntilFinished(jobIdOf(request(secondBase, key())));
         assertThat(latestBase.forUser(user)).containsOnly(Map.entry("SILHOUETTE", 12L));
     }
+
+    private ResultActions requestWithBase(long inputDesignId, long baseDesignId) throws Exception {
+        return mvc.perform(post("/image-generation-jobs").header("Authorization", bearer())
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"inputDesignId\": %d, \"requestKey\": \"%s\", \"baseDesignId\": %d}"
+                        .formatted(inputDesignId, key(), baseDesignId)));
+    }
+
+    private long textInput(String freeText) throws Exception {
+        var body = mvc.perform(post("/designs").header("Authorization", bearer()).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"usage\": \"BASE\", \"tagIds\": [11], \"freeText\": %s}".formatted(freeText)))
+                .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
+        return json.readTree(body).at("/data/designId").asLong();
+    }
+
+    private long generated(long input) throws Exception {
+        long jobId = jobIdOf(request(input, key()).andExpect(status().isAccepted()));
+        return ((Number) waitUntilFinished(jobId).get("result_design_id")).longValue();
+    }
+
+    @Test
+    void editsBaseImageWhenBaseDesignIsGiven() throws Exception {
+        long base = generated(textInput("null"));
+        when(generator.edit(org.mockito.ArgumentMatchers.any(), anyString()))
+                .thenReturn(new GeneratedImage(new byte[] {'N', 'E', 'W'}, "webp"));
+
+        long jobId = jobIdOf(requestWithBase(textInput("\"허리에 리본\""), base).andExpect(status().isAccepted()));
+        var job = waitUntilFinished(jobId);
+
+        assertThat(job.get("status")).isEqualTo("SUCCEEDED");
+        assertThat(((Number) job.get("base_design_id")).longValue()).isEqualTo(base);
+        var sent = org.mockito.ArgumentCaptor.forClass(GeneratedImage.class);
+        verify(generator).edit(sent.capture(), contains("허리에 리본"));
+        assertThat(sent.getValue().content()).isEqualTo(BYTES);
+        assertThat(sent.getValue().extension()).isEqualTo("webp");
+        // 새로 그린 것은 바탕 그림을 만들 때 한 번뿐이다.
+        verify(generator, times(1)).generate(anyString());
+    }
+
+    @Test
+    void drawsFromScratchWhenThereIsNoTextToApply() throws Exception {
+        long base = generated(textInput("null"));
+
+        long jobId = jobIdOf(requestWithBase(textInput("null"), base).andExpect(status().isAccepted()));
+
+        assertThat(waitUntilFinished(jobId).get("status")).isEqualTo("SUCCEEDED");
+        verify(generator, times(2)).generate(anyString());
+        verify(generator, org.mockito.Mockito.never()).edit(org.mockito.ArgumentMatchers.any(), anyString());
+    }
+
+    @Test
+    void rejectsBaseThatIsNotMyGeneratedImageOfTheSameUsage() throws Exception {
+        long input = textInput("\"허리에 리본\"");
+        long fittingImage = generated(builderInput("FITTING", "[11]"));
+        db.update("INSERT INTO dress_designs (user_id, kind, usage_type, image_key) VALUES (?, 'GENERATED', 'BASE', 'designs/x.webp')",
+                otherUser);
+        long others = db.queryForObject("SELECT MAX(design_id) FROM dress_designs WHERE user_id = ?", Long.class, otherUser);
+
+        requestWithBase(input, others).andExpect(status().isNotFound()).andExpect(jsonPath("$.code").value("DESIGN404"));
+        requestWithBase(input, input).andExpect(status().isBadRequest());
+        requestWithBase(input, fittingImage).andExpect(status().isBadRequest());
+        assertThat(db.queryForObject("SELECT COUNT(*) FROM image_generation_jobs WHERE input_design_id = ?",
+                Integer.class, input)).isZero();
+    }
 }
