@@ -7,4 +7,7 @@ public interface ImageGenerator {
     }
 
     GeneratedImage generate(String prompt);
+
+    /** 이미 있는 그림(base)을 바탕으로 프롬프트가 말한 부분만 고친 그림 한 장을 만든다. */
+    GeneratedImage edit(GeneratedImage base, String prompt);
 }

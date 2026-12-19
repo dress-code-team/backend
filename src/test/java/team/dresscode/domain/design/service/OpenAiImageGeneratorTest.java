@@ -58,6 +58,24 @@ class OpenAiImageGeneratorTest {
     }
 
     @Test
+    void editSendsBaseImageWithPrompt() {
+        server.expect(requestTo("https://openai.test/v1/images/edits"))
+                .andExpect(method(HttpMethod.POST))
+                .andExpect(header("Authorization", "Bearer test-key"))
+                .andExpect(jsonPath("$.model").value("test-model"))
+                .andExpect(jsonPath("$.prompt").value("add a bow"))
+                .andExpect(jsonPath("$.size").value("1024x1536"))
+                .andExpect(jsonPath("$.output_format").value("webp"))
+                .andExpect(jsonPath("$.images.length()").value(1))
+                .andExpect(jsonPath("$.images[0].image_url").value("data:image/webp;base64,BAUG"))
+                .andRespond(withSuccess("{\"data\":[{\"b64_json\":\"AQID\"}]}", MediaType.APPLICATION_JSON));
+
+        var edited = generator.edit(new ImageGenerator.GeneratedImage(new byte[] {4, 5, 6}, "webp"), "add a bow");
+        assertThat(edited.content()).containsExactly(1, 2, 3);
+        server.verify();
+    }
+
+    @Test
     void reportsModerationBlockAsContentRejected() {
         server.expect(requestTo(URI))
                 .andRespond(withStatus(HttpStatus.BAD_REQUEST).contentType(MediaType.APPLICATION_JSON)

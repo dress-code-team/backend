@@ -65,6 +65,20 @@ class LocalImageStorage implements ImageStorage, WebMvcConfigurer {
     }
 
     @Override
+    public Optional<byte[]> readDesign(String key) {
+        var file = root.resolve(key).normalize();
+        if (!file.startsWith(root.resolve("designs")) || !Files.isRegularFile(file)) {
+            return Optional.empty();
+        }
+        try {
+            return Optional.of(Files.readAllBytes(file));
+        } catch (IOException e) {
+            log.warn("디자인 이미지를 읽지 못했습니다 key={}", key, e);
+            return Optional.empty();
+        }
+    }
+
+    @Override
     public void delete(String key) {
         tryDelete(key);
     }

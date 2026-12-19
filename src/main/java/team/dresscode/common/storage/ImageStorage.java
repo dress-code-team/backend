@@ -12,6 +12,9 @@ public interface ImageStorage {
     /** 소유자 확인 후 읽는 비공개 첨부 파일. */
     Optional<Resource> readPhoto(String key);
 
+    /** 생성된 디자인 이미지의 내용. 다른 폴더의 파일이거나 없으면 비어 있다. */
+    Optional<byte[]> readDesign(String key);
+
     /** 저장한 파일을 지운다. 이미 없거나 지우지 못해도 예외를 던지지 않는다. */
     void delete(String key);
 

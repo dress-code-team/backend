@@ -23,6 +23,13 @@ public class DressPromptBuilder {
             "Plain pale pink studio background, even soft lighting, no props, no text, no logo.",
             "No real person and no human face.");
 
+    private static final String EDIT_SCENE = String.join(" ",
+            "Edit the attached illustration of a white wedding dress on a faceless dress form mannequin.",
+            "It must stay the same dress: keep its silhouette, fabric, neckline, sleeves, waistline, embellishment,",
+            "length and every other detail exactly as drawn, and change only what the customer asks for below.",
+            "Keep the mannequin, the plain pale pink background, the lighting, the framing and the illustration style unchanged.",
+            "No props, no text, no logo, no real person and no human face.");
+
     /**
      * 기타 글로 치마 길이를 줄일 때의 기준. 적지 않으면 길이가 애매해지고, 짧은 치마 아래가 비어 드레스가 떠 보인다.
      * 다리가 있는 마네킹은 어색하게 그려져서, 긴 드레스와 같은 상체 마네킹에 원목 스탠드를 보이게 한다.
@@ -131,6 +138,23 @@ public class DressPromptBuilder {
             if (shortened) {
                 prompt.append(" ").append(HEM_LENGTH);
             }
+        }
+        return prompt.toString();
+    }
+
+    /**
+     * 이전 그림을 바탕으로 고칠 때의 프롬프트. 고른 속성은 이미 그림에 있으므로 다시 적지 않는다.
+     * 적으면 앞서 글로 바꾼 부분(예: 짧게 줄인 치마)을 속성대로 되돌린다.
+     */
+    public String buildEdit(String freeText) {
+        var prompt = new StringBuilder(EDIT_SCENE)
+                .append(" The customer asked for this, written in Korean: \"")
+                .append(freeText.strip().replace("\"", "'")).append("\".")
+                .append(" Whatever part of this request the dress already shows stays as it is.")
+                .append(" Draw the rest on the dress so that it is clearly visible,")
+                .append(" on the closest matching part of the dress if the exact part is missing.");
+        if (asksForShorterSkirt(freeText)) {
+            prompt.append(" ").append(HEM_LENGTH);
         }
         return prompt.toString();
     }

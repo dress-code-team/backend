@@ -75,9 +75,14 @@ public class ImageGenerationService {
      * 접수가 커밋된 뒤에 처리를 맡겨야 하므로 접수만 트랜잭션으로 묶고, 처리는 그 밖에서 맡긴다.
      */
     public Requested request(Long userId, Long inputDesignId, String requestKey) {
+        return request(userId, inputDesignId, requestKey, null);
+    }
+
+    /** baseDesignId가 있으면 그 그림을 바탕으로 고친다. */
+    public Requested request(Long userId, Long inputDesignId, String requestKey, Long baseDesignId) {
         Requested requested;
         try {
-            requested = transaction.execute(status -> accept(userId, inputDesignId, requestKey));
+            requested = transaction.execute(status -> accept(userId, inputDesignId, requestKey, baseDesignId));
         } catch (DataIntegrityViolationException e) {
             // 같은 requestKey가 서로 다른 입력으로 동시에 들어와 다른 요청이 먼저 접수됐다.
             return reuse(findByRequestKey(userId, requestKey).orElseThrow(() -> e), inputDesignId);
@@ -99,7 +104,7 @@ public class ImageGenerationService {
      * 입력 디자인 행을 잠근 채로 진행 중인 작업을 확인하고 저장한다.
      * 같은 입력에 대한 요청은 requestKey가 달라도 한 번에 하나씩 지나가므로 동시에 눌러도 작업은 하나만 생긴다.
      */
-    private Requested accept(Long userId, Long inputDesignId, String requestKey) {
+    private Requested accept(Long userId, Long inputDesignId, String requestKey, Long baseDesignId) {
         // 회원 행을 가장 먼저 잠근다. 탈퇴는 회원 행을 잠근 뒤 디자인 행을 지우므로, 디자인 행을 먼저 잠그면
         // 작업 insert의 외래 키 검사와 탈퇴가 서로 기다리는 교착이 난다(MySQL 9.7에서 재현). 탈퇴가 먼저면 401이다.
         // 공유 잠금이면 서로 다른 입력으로 동시에 온 요청이 함께 횟수 확인을 통과하므로 한 번에 하나씩 지나가게 한다.
@@ -127,12 +132,26 @@ public class ImageGenerationService {
             jobs.addExtraRequestKey(userId, requestKey, inProgress.getId());
             return new Requested(toResult(inProgress), false);
         }
+        if (baseDesignId != null) {
+            checkBase(userId, baseDesignId, input.getUsage());
+        }
         if (input.getUsage() == DesignUsage.BASE) {
             baseLimit.check(userId);
         }
-        var job = jobs.saveAndFlush(new ImageGenerationJob(userId, inputDesignId, requestKey));
+        var job = jobs.saveAndFlush(new ImageGenerationJob(userId, inputDesignId, baseDesignId, requestKey));
         return new Requested(
                 new ImageGenerationJobResult(job.getId(), JobStatus.PENDING, inputDesignId, null, null, null), true);
+    }
+
+    /** 바탕 그림은 내가 만든 생성 이미지이고 입력과 용도가 같아야 한다. */
+    private void checkBase(Long userId, Long baseDesignId, DesignUsage usage) {
+        var base = designs.findById(baseDesignId).orElse(null);
+        if (base == null || !userId.equals(base.getOwnerUserId())) {
+            throw new ApiException(HttpStatus.NOT_FOUND, "DESIGN404", "바탕 이미지를 찾을 수 없습니다.");
+        }
+        if (base.getKind() != DesignKind.GENERATED || base.getUsage() != usage) {
+            throw ApiException.badRequest("바탕 이미지는 같은 용도로 만든 생성 이미지여야 합니다.");
+        }
     }
 
     private Requested reuse(ImageGenerationJob job, Long inputDesignId) {

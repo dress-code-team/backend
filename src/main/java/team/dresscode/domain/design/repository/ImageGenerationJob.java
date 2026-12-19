@@ -31,6 +31,10 @@ public class ImageGenerationJob {
     @Column(name = "result_design_id")
     private Long resultDesignId;
 
+    /** 바탕으로 삼아 고칠 이전 그림. 없으면 새로 그린다. */
+    @Column(name = "base_design_id")
+    private Long baseDesignId;
+
     @Column(name = "request_key", nullable = false, length = 100)
     private String requestKey;
 
@@ -52,8 +56,13 @@ public class ImageGenerationJob {
     }
 
     public ImageGenerationJob(Long userId, Long inputDesignId, String requestKey) {
+        this(userId, inputDesignId, null, requestKey);
+    }
+
+    public ImageGenerationJob(Long userId, Long inputDesignId, Long baseDesignId, String requestKey) {
         this.userId = userId;
         this.inputDesignId = inputDesignId;
+        this.baseDesignId = baseDesignId;
         this.requestKey = requestKey;
         this.status = JobStatus.PENDING;
         this.createdAt = Instant.now();
@@ -94,6 +103,10 @@ public class ImageGenerationJob {
 
     public Long getInputDesignId() {
         return inputDesignId;
+    }
+
+    public Long getBaseDesignId() {
+        return baseDesignId;
     }
 
     public Long getResultDesignId() {
